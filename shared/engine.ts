@@ -133,6 +133,10 @@ export interface HandState {
   /** Ultime carte entrate nella mano di chi gioca. */
   drawn: Card[];
   nextMeld: number;
+  /** Carte messe a terra in questo turno e ancora riprendibili (assente nelle partite più vecchie). */
+  laid?: Card[];
+  /** Combinazioni com'erano prima di quelle carte. */
+  base?: Meld[];
 }
 export interface SeatResult {
   cards: number; puro: number; semipuro: number; sporco: number;
@@ -142,7 +146,7 @@ export interface HandResult { closer: Seat | null; seats: [SeatResult, SeatResul
 export interface GameEvent {
   n: number;
   seat: Seat;
-  type: 'deal' | 'draw' | 'take' | 'meld' | 'add' | 'discard' | 'resign';
+  type: 'deal' | 'draw' | 'take' | 'meld' | 'add' | 'back' | 'discard' | 'resign';
   cards: Card[];
   meld?: number;
   /** Questa mossa ha fatto prendere il pozzetto. */
@@ -169,6 +173,7 @@ export type Move =
   | { t: 'take' }
   | { t: 'meld'; cards: Card[] }
   | { t: 'add'; meld: number; cards: Card[] }
+  | { t: 'back'; card: Card }
   | { t: 'discard'; card: Card };
 
 export class RuleError extends Error {}
@@ -224,6 +229,8 @@ export function play(m: Match, seat: Seat, mv: Move, auto = false) {
     }
     hand.push(...h.drawn);
     h.phase = 'play';
+    h.laid = [];
+    h.base = h.melds[seat];
     emit(m, seat, mv.t, [...h.drawn], { auto });
     return;
   }
@@ -236,6 +243,7 @@ export function play(m: Match, seat: Seat, mv: Move, auto = false) {
     hand.splice(hand.indexOf(mv.card), 1);
     h.pile.push(mv.card);
     h.drawn = [];
+    h.laid = [];
     const closing = hand.length === 0 && h.took[seat];
     const pozzetto = hand.length === 0 && !closing;
     if (pozzetto) takePozzetto(h, seat);
@@ -245,6 +253,21 @@ export function play(m: Match, seat: Seat, mv: Move, auto = false) {
     h.turn = other(seat);
     h.phase = 'draw';
     h.forbidden = null;
+    return;
+  }
+
+  if (mv.t === 'back') {
+    const m0 = h.melds[seat].find((x) => x.cards.includes(mv.card));
+    if (!m0 || !h.laid?.includes(mv.card)) throw new RuleError('Puoi riprendere solo le carte messe a terra in questo turno');
+    const s = arrange(m0.cards.filter((c) => c !== mv.card), m0.type);
+    const old = h.base?.find((x) => x.id === m0.id);
+    // Se senza quella carta la combinazione non regge, si riprende tutto ciò che vi è stato messo nel turno.
+    const back = s ? [mv.card] : m0.cards.filter((c) => h.laid!.includes(c));
+    const left = s ? { ...s, id: m0.id } : old;
+    h.melds[seat] = h.melds[seat].flatMap((x) => (x.id !== m0.id ? [x] : left ? [left] : []));
+    h.laid = h.laid.filter((c) => !back.includes(c));
+    hand.push(...back);
+    emit(m, seat, 'back', back, { meld: m0.id });
     return;
   }
 
@@ -276,12 +299,16 @@ export function play(m: Match, seat: Seat, mv: Move, auto = false) {
   h.melds[seat] = next;
   h.hands[seat] = rest;
   h.drawn = h.drawn.filter((c) => !cards.includes(c));
+  h.laid = [...(h.laid ?? []), ...cards];
   const g = grade(made);
   const closing = rest.length === 0 && h.took[seat];
   const pozzetto = rest.length === 0 && !closing;
   if (pozzetto) {
     takePozzetto(h, seat);
     h.drawn = [...h.hands[seat]];
+    // Viste le carte del pozzetto non si torna più indietro.
+    h.laid = [];
+    h.base = h.melds[seat];
   }
   emit(m, seat, mv.t, [...cards], {
     auto, pozzetto, meld: made.id, burraco: g && g !== before ? g : undefined,
@@ -373,7 +400,7 @@ export interface View {
   hand: null | {
     mine: Card[]; theirs: number; stock: number; pile: Card[]; pozzetti: number;
     melds: [Meld[], Meld[]]; took: [boolean, boolean];
-    turn: Seat; phase: 'draw' | 'play'; forbidden: Card | null; drawn: Card[];
+    turn: Seat; phase: 'draw' | 'play'; forbidden: Card | null; drawn: Card[]; laid: Card[];
   };
   timer: null | { stage: 'turn' | 'alert' | 'extra'; left: number; total: number };
 }
@@ -387,7 +414,7 @@ export function viewFor(m: Match, you: Seat): Omit<View, 'code' | 'online' | 'ti
     hand: h && {
       mine: h.hands[you], theirs: h.hands[other(you)].length, stock: h.stock.length, pile: h.pile,
       pozzetti: h.pozzetti.length, melds: h.melds, took: h.took, turn: h.turn, phase: h.phase,
-      forbidden: mine ? h.forbidden : null, drawn: mine ? h.drawn : [],
+      forbidden: mine ? h.forbidden : null, drawn: mine ? h.drawn : [], laid: m.status === 'playing' ? h.laid ?? [] : [],
     },
   };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type Card, isWild, sumPoints } from '../shared/cards';
+import { byColor, byScale } from '../src/sort';
 import { arrange, autoMove, deal, discardProblem, extend, finishProblem, grade, newMatch, play, RuleError, startMatch, viewFor, type Match, type Seat } from '../shared/engine';
 
 const S: Record<string, number> = { p: 0, c: 1, f: 2, q: 3 };
@@ -73,7 +74,7 @@ const attempt = (m: Match, s: Seat, mv: any) => {
 function botTurn(m: Match, rng: (n: number) => number) {
   const s = m.hand!.turn;
   play(m, s, rng(3) ? { t: 'draw' } : { t: 'take' });
-  let again = true;
+  let again = true, undo = 2;
   while (again && m.status === 'playing' && m.hand!.turn === s) {
     again = false;
     const hand = [...m.hand!.hands[s]];
@@ -83,8 +84,70 @@ function botTurn(m: Match, rng: (n: number) => number) {
     outer2: for (let i = 0; i < hand.length; i++) for (let j = i + 1; j < hand.length; j++) for (let l = j + 1; l < hand.length; l++)
       if (arrange([hand[i], hand[j], hand[l]]) && attempt(m, s, { t: 'meld', cards: [hand[i], hand[j], hand[l]] })) { again = true; break outer2; }
   }
+  // Ogni tanto si ripensa: riprende qualche carta e verifica di poter ancora concludere il turno.
+  while (undo-- && m.status === 'playing' && m.hand!.turn === s && m.hand!.laid!.length && !rng(3)) {
+    const l = m.hand!.laid!, n = m.hand!.hands[s].length;
+    play(m, s, { t: 'back', card: l[rng(l.length)] });
+    expect(m.hand!.hands[s].length).toBeGreaterThan(n);
+    for (const x of m.hand!.melds[s]) expect(arrange(x.cards, x.type)).toBeTruthy();
+  }
   if (m.status === 'playing' && m.hand!.turn === s) play(m, s, autoMove(m));
 }
+
+describe('riprendere le carte', () => {
+  const setup = (hand: string) => {
+    const m = newMatch({ mode: { type: 'single' }, turnSecs: 0 }, 'A');
+    startMatch(m, seeded(3), 0);
+    play(m, 0, { t: 'draw' });
+    m.hand!.hands[0] = ks(hand);
+    return m;
+  };
+  const lay = (m: Match, s: string) => play(m, 0, { t: 'meld', cards: ks(s) });
+  it('una carta se la combinazione regge, altrimenti tutte', () => {
+    const m = setup('3c 4c 5c 6c Kp Kf');
+    lay(m, '3c 4c 5c 6c');
+    play(m, 0, { t: 'back', card: k('6c') });
+    expect(m.hand!.melds[0][0].cards).toEqual(ks('3c 4c 5c'));
+    play(m, 0, { t: 'back', card: k('3c') });
+    expect(m.hand!.melds[0]).toEqual([]);
+    expect(m.hand!.hands[0].length).toBe(6);
+  });
+  it('solo quelle del turno, e la combinazione precedente resta com’era', () => {
+    const m = setup('6c 7c Kp Kf');
+    const old = id('3c 4c 5c');
+    m.hand!.melds[0] = m.hand!.base = [old];
+    play(m, 0, { t: 'add', meld: 1, cards: ks('6c 7c') });
+    expect(attempt(m, 0, { t: 'back', card: k('4c') })).toBe(false);
+    play(m, 0, { t: 'back', card: k('6c') });
+    expect(m.hand!.melds[0]).toEqual([old]);
+    expect(m.hand!.hands[0].sort()).toEqual(ks('Kp Kf 6c 7c').sort());
+  });
+  it('non dopo il pozzetto né dopo lo scarto', () => {
+    const m = setup('3c 4c 5c');
+    lay(m, '3c 4c 5c');
+    expect(m.hand!.took[0]).toBe(true);
+    expect(attempt(m, 0, { t: 'back', card: k('5c') })).toBe(false);
+    const n = setup('3c 4c 5c Kp Kf');
+    lay(n, '3c 4c 5c');
+    play(n, 0, { t: 'discard', card: k('Kp') });
+    expect(attempt(n, 0, { t: 'back', card: k('5c') })).toBe(false);
+    expect(viewFor(n, 1).hand!.laid).toEqual([]);
+  });
+});
+
+describe('ordinamento', () => {
+  it('l’asso va dove serve', () => {
+    const c = (s: string) => expect(byColor(ks(s).reverse())).toEqual(ks(s));
+    c('9c Qc Kc Ac');
+    c('Ac 2c 3c 9c');
+    c('Ac 2c 3c Kc');
+    c('3c Qc Kc Ac');
+    c('5c 9c Ac');
+    c("Ac 3c Kc Ac'");
+    c('Ap 3p 4c Kc Ac *');
+    expect(byScale(ks('* Ac Kc 2p 3c'))).toEqual(ks('2p 3c Kc Ac *'));
+  });
+});
 
 describe('partite simulate', () => {
   it('300 partite finiscono, senza carte perse né blocchi', () => {

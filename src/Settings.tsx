@@ -27,6 +27,8 @@ export const Rules = () => (
     </tbody></table>
     <h3>Pozzetto e chiusura</h3>
     <p>Finite le carte in mano prendi il pozzetto: se le hai calate tutte continui subito, se hai scartato l’ultima lo giochi dal turno dopo. Per chiudere servono il pozzetto e almeno un burraco. Puoi chiudere calando o attaccando l’ultima carta, oppure scartandola se non è una matta. La mano finisce anche quando nel tallone restano due carte.</p>
+    <h3>Ripensamenti</h3>
+    <p>Finché non scarti puoi riprendere in mano le carte messe a terra in questo turno: hanno il bordo verde, basta toccarle. Se senza quella carta la combinazione non è più valida, tornano in mano tutte quelle che ci hai messo nel turno. Dopo aver preso il pozzetto, quelle calate prima restano a terra. L’avversario vede tutto.</p>
     <h3>Punti</h3>
     <table class="scores"><tbody>
       <tr><td>Jolly</td><td>30</td></tr><tr><td>Pinella</td><td>20</td></tr><tr><td>Asso</td><td>15</td></tr>

@@ -1,11 +1,11 @@
 import type { GameEvent, Seat } from '../shared/engine';
 
 /** Fa volare le carte tra mano, tavolo e monte clonandole in un livello sopra tutto. */
-interface Spot { r: DOMRect; zone: string }
+interface Spot { r: DOMRect; zone: string; el: HTMLElement }
 let prev: Map<string, Spot> | null = null;
 
 function scan() {
-  const m = new Map<string, Spot & { el: HTMLElement }>();
+  const m = new Map<string, Spot>();
   for (const el of document.querySelectorAll<HTMLElement>('.game [data-c]')) {
     const zone = el.closest<HTMLElement>('[data-zone]')?.dataset.zone;
     if (zone) m.set(el.dataset.c!, { el, zone, r: el.getBoundingClientRect() });
@@ -49,6 +49,19 @@ export function fly(ev: GameEvent, you: Seat) {
     if (!from || !from.width || !now.r.width) continue;
     go(now.el, from, now.r, deal ? i * 45 : Math.min(i * 25, 250));
     i++;
+  }
+  if (ev.type === 'back' && ev.seat !== you) {
+    const b = at('.bar.opp .count');
+    for (const c of ev.cards) {
+      const was = before.get(String(c));
+      if (!b || !was) continue;
+      const k = was.el.cloneNode(true) as HTMLElement;
+      k.removeAttribute('data-c');
+      k.style.cssText = `position:fixed;left:${was.r.left}px;top:${was.r.top}px;margin:0;--w:${was.r.width}px;transform-origin:0 0`;
+      layer.appendChild(k);
+      k.animate([{ transform: 'none' }, { transform: `translate(${b.left - was.r.left}px,${b.top - was.r.top}px) scale(.45)`, opacity: 0.4 }], { duration: 380, easing: 'ease-in-out' })
+        .finished.catch(() => {}).finally(() => k.remove());
+    }
   }
   if (ev.type === 'draw' && ev.seat !== you) {
     const a = document.querySelector<HTMLElement>('.game .stock .card'), b = at('.bar.opp .count');

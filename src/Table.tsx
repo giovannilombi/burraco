@@ -26,14 +26,26 @@ function strips(m: Meld, H: number, w: number): { tops: number[]; total: number;
 
 export const GRADE_LABEL = { puro: 'Puro', semipuro: 'Semipuro', sporco: 'Sporco' };
 
-const Column = memo(({ m, H, w, hot, onTap }: { m: Meld; H: number; w: number; hot: boolean; onTap?: () => void }) => {
+const Column = memo(({ m, H, w, hot, laid, canTake, onTap }: { m: Meld; H: number; w: number; hot: boolean; laid: Set<Card>; canTake: boolean; onTap?: (c: Card | null) => void }) => {
   const g = grade(m);
   const { tops, total, crop } = strips(m, H, w);
+  // Le strisce possono essere sottili: vale la carta nuova più vicina al dito, entro pochi pixel.
+  const nearest = (e: MouseEvent) => {
+    const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+    let best: Card | null = null, dist = 10;
+    m.cards.forEach((c, i) => {
+      if (!laid.has(c)) return;
+      const d = Math.max(tops[i] - y, y - (tops[i + 1] ?? total), 0);
+      if (d < dist) { best = c; dist = d; }
+    });
+    return best;
+  };
   return (
-    <div class={`meld ${hot ? 'hot' : ''} ${g ?? ''}`} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(); })}>
+    <div class={`meld ${hot ? 'hot' : ''} ${g ?? ''}`} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(nearest(e)); })}>
       <div class="col" style={{ height: total }}>
         {m.cards.map((c, i) => (
-          <CardFace key={c} c={c} cls={`h ${i === m.wild ? 'asw' : ''} ${i === m.cards.length - 1 && crop < w * 1.3 ? 'crop' : ''}`} style={{ top: tops[i], zIndex: i, ...(i === m.cards.length - 1 ? { height: crop } : {}) }} />
+          <CardFace key={c} c={c} cls={`h ${i === m.wild ? 'asw' : ''} ${laid.has(c) ? 'laid' : ''} ${i === m.cards.length - 1 && crop < w * 1.3 ? 'crop' : ''}`} {...(canTake && laid.has(c) ? { role: 'button', tabIndex: 0, title: 'Riprendi in mano', onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') onTap?.(c); } } : {})}
+            style={{ top: tops[i], zIndex: i, ...(i === m.cards.length - 1 ? { height: crop } : {}) }} />
         ))}
       </div>
       {g ? <span class={`tag ${g}`}>{GRADE_LABEL[g]}{w > 62 && ` ${BONUS[g]}`}</span> : <span class="tag n">{m.cards.length}</span>}
@@ -43,9 +55,9 @@ const Column = memo(({ m, H, w, hot, onTap }: { m: Meld; H: number; w: number; h
 
 interface ZoneProps {
   melds: Meld[]; mine: boolean; hot: Set<number>; canMeld: boolean; hover: string | null; empty: string;
-  onMeld?: (id: number) => void; onTable?: () => void;
+  laid: Set<Card>; canTake?: boolean; onMeld?: (id: number, laid: Card | null) => void; onTable?: () => void;
 }
-export function Zone({ melds, mine, hot, canMeld, hover, empty, onMeld, onTable }: ZoneProps) {
+export function Zone({ melds, mine, hot, canMeld, hover, empty, laid, canTake = false, onMeld, onTable }: ZoneProps) {
   const [ref, { w: W, h }] = useSize<HTMLDivElement>();
   const H = h - 34;
   const n = melds.length + (canMeld ? 1 : 0);
@@ -59,7 +71,7 @@ export function Zone({ melds, mine, hot, canMeld, hover, empty, onMeld, onTable 
     >
       {!n && <p class="hint">{empty}</p>}
       {W > 0 && melds.map((m) => (
-        <Column key={m.id} m={m} H={H} w={w} hot={hot.has(m.id) || hover === `meld:${m.id}`} onTap={mine && onMeld ? () => onMeld(m.id) : undefined} />
+        <Column key={m.id} m={m} laid={laid} canTake={canTake} H={H} w={w} hot={hot.has(m.id) || hover === `meld:${m.id}`} onTap={mine && onMeld ? (c) => onMeld(m.id, c) : undefined} />
       ))}
       {canMeld && <button class="ghost" onClick={(e) => { e.stopPropagation(); onTable?.(); }}>Cala qui</button>}
     </div>

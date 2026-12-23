@@ -71,6 +71,14 @@ for (const c of tri!) { const q = (await A.locator(`.hand [data-c="${c}"]`).boun
 await shot(A, '32-scelte');
 await A.getByRole('button', { name: 'Cala', exact: true }).click(); await wait(500);
 ok(bots[0].view.hand!.melds[0].length === 1, 'calata con il tocco');
+ok(await A.locator('.zone.mine .laid').count() === 3 && await B.locator('.zone.theirs .laid').count() === 3, 'carte appena calate evidenziate per entrambi');
+await shot(A, '34-calate'); await wait(2600);
+const before = bots[0].view.hand!.mine.length;
+const last = (await A.locator('.zone.mine .laid').first().boundingBox())!;
+await A.touchscreen.tap(last.x + 10, last.y + 6); await wait(120); await shot(B, '35-ripresa-pc'); await wait(700);
+ok(bots[0].view.hand!.melds[0].length === 0 && bots[0].view.hand!.mine.length === before + 3, 'tocco: carte riprese in mano');
+await A.evaluate(() => document.querySelectorAll('.hand .sel').length).then((n) => ok(n === 0, 'nessuna selezione residua'));
+await bots[0].move({ t: 'meld', cards: tri! }); await wait(400);
 const n1 = bots[0].view.hand!.mine.length;
 await A.waitForSelector('.sheet.alert', { timeout: 70000 }); await shot(A, '33-tempo'); await wait(400);
 await A.getByRole('button', { name: 'OK' }).click(); await wait(400);

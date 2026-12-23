@@ -6,14 +6,12 @@ import { fly } from './fly';
 import { Hand } from './Hand';
 import { load, store } from './prefs';
 import { Rules, SettingsForm } from './Settings';
+import { byColor, byScale } from './sort';
 import { buzz, sfx } from './sound';
 import { Center, GRADE_LABEL, Zone } from './Table';
 import { CardFace, Icon, Sheet, Suit } from './ui';
 
 type Sort = 'libero' | 'colore' | 'scala';
-const byColor = (a: Card, b: Card) => key(a) - key(b) || a - b;
-const byScale = (a: Card, b: Card) => (rank(a) || 99) - (rank(b) || 99) || suit(a) - suit(b) || a - b;
-const key = (c: Card) => (suit(c) < 0 ? 999 : suit(c) * 20 + rank(c));
 
 export interface Props {
   view: View; at: number; epoch: number; lost: boolean; reaction: { i: number; n: number } | null;
@@ -61,11 +59,10 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
     const inHand = new Set(h.mine);
     const kept = order.filter((c) => inHand.has(c));
     const seen = new Set(kept);
-    let out = [...kept, ...h.mine.filter((c) => !seen.has(c))];
-    if (sort === 'colore') out.sort(byColor);
-    if (sort === 'scala') out.sort(byScale);
-    if (sep) out = [...out.filter((c) => !isWild(c)), ...out.filter(isWild)];
-    return out;
+    const out = [...kept, ...h.mine.filter((c) => !seen.has(c))];
+    const arrangeBy = (cs: Card[]) => (sort === 'colore' ? byColor(cs) : sort === 'scala' ? byScale(cs) : cs);
+    if (!sep) return arrangeBy(out);
+    return [...arrangeBy(out.filter((c) => !isWild(c))), ...arrangeBy(out.filter(isWild))];
   }, [h.mine, order, sort, sep]);
   const mineKey = h.mine.join();
   useEffect(() => {
@@ -117,7 +114,14 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
       buzz(40);
       say(mine ? 'Hai preso il pozzetto' : `${rival} ha preso il pozzetto`);
     } else {
-      sfx(ev.type === 'add' ? 'meld' : ev.type);
+      sfx(ev.type === 'add' ? 'meld' : ev.type === 'back' ? 'draw' : ev.type);
+      if (!mine && ev.type === 'back') say(`${rival} ha ripreso ${ev.cards.length === 1 ? 'una carta' : `${ev.cards.length} carte`}`);
+      // Il suggerimento compare solo le prime volte.
+      const tips = load('tipBack', 0);
+      if (mine && !ev.auto && tips < 3 && (ev.type === 'meld' || ev.type === 'add')) {
+        store('tipBack', tips + 1);
+        say('Per riprendere una carta appena calata, toccala');
+      }
       if (!mine && ev.type === 'take') say(`${rival} ha raccolto ${ev.cards.length === 1 ? 'una carta' : `${ev.cards.length} carte`}`);
       if (mine && ev.auto && ev.type === 'discard') say(`Tempo scaduto: scartato ${cardName(ev.cards[0])}`, 'err');
     }
@@ -168,6 +172,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
     return move({ t: 'discard', card: c });
   };
 
+  const laid = useMemo(() => new Set(h.laid), [h.laid]);
   const sel = cards.filter((c) => selected.has(c));
   const active = hover.cards.length ? hover.cards : sel;
   const canMeld = canPlay && active.length >= 3 && !!arrange(active);
@@ -232,12 +237,13 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
           {REACTIONS.map((r, i) => <button key={r} role="menuitem" onClick={() => { send({ t: 'react', i }); setPanel(null); }}>{r}</button>)}
         </div>
       )}
-      <Zone melds={h.melds[opp]} mine={false} hot={new Set()} canMeld={false} hover={null} empty={`${rival} non ha ancora calato`} />
+      <Zone melds={h.melds[opp]} mine={false} hot={new Set()} laid={laid} canMeld={false} hover={null} empty={`${rival} non ha ancora calato`} />
       <Center h={h} you={you} names={view.names} canDraw={canDraw} canDiscard={canPlay && active.length === 1} hover={hover.t} onStock={() => { if (canDraw) move({ t: 'draw' }); }} onPile={onPile} onLook={() => setPanel('pile')} />
       <Zone
         melds={melds} mine hot={hot} canMeld={canMeld} hover={hover.t}
         empty={canPlay ? 'Scegli tre o più carte e calale qui' : 'Le tue combinazioni'}
-        onMeld={(id) => { if (sel.length) doAdd(id, sel); }} onTable={() => { if (canMeld) doMeld(sel); }}
+        laid={laid} canTake={canPlay}
+        onMeld={(id, c) => { if (sel.length) doAdd(id, sel); else if (c !== null && canPlay) move({ t: 'back', card: c }); }} onTable={() => { if (canMeld) doMeld(sel); }}
       />
       {seatBar(you)}
       <Hand
@@ -257,7 +263,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
       />
       <div class="sorter" role="toolbar" aria-label="Ordina le carte">
         <button aria-pressed={sort === 'colore'} onClick={() => setSorting('colore')}><span class="suits"><Suit s={0} /><Suit s={1} /></span>Colore</button>
-        <button aria-pressed={sort === 'scala'} onClick={() => setSorting('scala')}><b>A–K</b>Scala</button>
+        <button aria-pressed={sort === 'scala'} onClick={() => setSorting('scala')}><b>2–A</b>Scala</button>
         <button aria-pressed={sep} onClick={() => { setOrder(cards); setSep(!sep); }}><b>2★</b>Pinelle a parte</button>
       </div>
 
@@ -269,7 +275,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
 
       {panel === 'pile' && (
         <Sheet title={`Scarti: ${h.pile.length} carte`} onClose={() => setPanel(null)}>
-          <div class="spread">{[...h.pile].sort(byColor).map((c) => <CardFace key={c} c={c} cls="v" />)}</div>
+          <div class="spread">{byColor(h.pile).map((c) => <CardFace key={c} c={c} cls="v" />)}</div>
         </Sheet>
       )}
       {panel === 'menu' && (
