@@ -80,16 +80,17 @@ h1, h2 { font-family: var(--cond); font-weight: 900; line-height: 0.95; text-wra
 .clock { font: 900 28px/1 var(--cond); min-width: 30px; text-align: center; font-variant-numeric: tabular-nums; }
 .clock.low { color: var(--danger); }
 .clock-line { position: absolute; left: 0; right: 0; height: 4px; background: var(--accent); transform-origin: 0 0; transition: transform 0.2s linear; }
-.opp .clock-line { bottom: 0; } .me .clock-line { top: 0; }
+.opp .clock-line { bottom: -4px; } .me .clock-line { top: -4px; }
 .clock-line.low { background: #ff6b57; }
-.acts { display: flex; gap: 6px; align-items: center; }
-.act { min-height: 42px; padding: 0 14px; border-radius: 9px; font-weight: 700; background: var(--line); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* Due colonne sempre uguali: i tasti restano fermi quando cambia la fase del turno. */
+.acts { display: grid; grid-template-columns: repeat(2, 118px); gap: 6px; align-items: center; flex: none; }
+.act { min-height: 42px; padding: 0 4px; border-radius: 9px; font-weight: 700; line-height: 1; background: var(--line); display: flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; }
 .act:disabled { opacity: 0.45; }
 .act.main:not(:disabled) { background: var(--accent); color: var(--on-accent); }
 .act:active:not(:disabled), .btn:active:not(:disabled) { transform: scale(0.97); }
 .chip { display: inline-flex; align-items: center; gap: 2px; background: #fffefa; color: var(--c, var(--black)); border-radius: 5px; padding: 2px 5px; font: 900 19px/1 var(--cond); }
 .chip .suit { width: 13px; height: 13px; }
-.wait { color: var(--dim); padding-right: 8px; }
+.wait { grid-column: 1 / -1; color: var(--dim); padding-right: 8px; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .zone { position: relative; display: flex; gap: 7px; padding: 8px 8px 4px; align-items: flex-start; overflow: auto hidden; scrollbar-width: none; min-height: 0; }
 .zone.over { background: var(--line); }
@@ -250,9 +251,17 @@ legend, .field span { font-weight: 700; padding: 0; margin-bottom: 8px; display:
 }
 @media (min-width: 900px) and (min-height: 600px) {
   .bar { min-height: 58px; padding-inline: 16px; }
-  .act { min-height: 46px; padding: 0 20px; font-size: 17px; }
+  .act { min-height: 46px; font-size: 17px; }
+  .acts { grid-template-columns: repeat(2, 150px); }
   .pts b { font-size: 32px; }
   .game { padding-bottom: 10px; }
+}
+@media (max-width: 400px) {
+  .bar { gap: 8px; }
+  .acts { grid-template-columns: repeat(2, 101px); gap: 5px; }
+  .act { font-size: 15px; gap: 4px; }
+  .chip { padding: 2px 4px; font-size: 18px; }
+  .clock { font-size: 26px; min-width: 26px; }
 }
 @media (max-height: 460px) {
   .bar { min-height: 38px; padding-block: 1px; } .act { min-height: 34px; } .icon { height: 34px; }
