@@ -1,5 +1,7 @@
 # Burraco
 
+Gioca: https://burraco.giovanni-lombi.workers.dev
+
 Burraco uno contro uno nel browser, installabile come app su Android. Si crea una partita, si manda il link e si gioca in tempo reale.
 
 - `shared/`: regole e punteggi, usati sia dal server sia dal client

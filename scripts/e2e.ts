@@ -80,7 +80,7 @@ ok(o1 !== await orderOf(), 'trascinamento riordina');
 await A.getByText('Pinelle a parte').click(); await A.getByRole('button', { name: 'Scala' }).click(); await wait(300); await shot(A, '07-scala');
 
 const bots = [new Bot(code, await token(A)), new Bot(code, await token(B))];
-await wait(400);
+while (!bots[0].view || !bots[1].view) await wait(20);
 const synced = async () => { while (bots[0].view.ev!.n !== bots[1].view.ev!.n || bots[0].view.status !== bots[1].view.status) await wait(5); };
 const cur = () => bots.find((q) => q.view.you === q.view.hand!.turn)!;
 // Un turno giocato dall'interfaccia: pesca e scarta trascinando sul monte

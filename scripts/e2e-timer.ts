@@ -56,7 +56,8 @@ await A.getByRole('button', { name: /Chiusure/ }).click(); await A.getByRole('ra
 await A.waitForSelector('.link'); const code = A.url().split('/').pop()!;
 await B.goto(A.url()); await B.getByLabel('Il tuo nome').fill('Anna'); await B.getByText('Entra e gioca').click();
 await A.waitForSelector('.hand .card'); await wait(1500);
-const bots = [new Bot(code, await token(A)), new Bot(code, await token(B))]; await wait(400);
+const bots = [new Bot(code, await token(A)), new Bot(code, await token(B))];
+while (!bots[0].view || !bots[1].view) await wait(20);
 const synced = async () => { while (bots[0].view.ev!.n !== bots[1].view.ev!.n) await wait(5); };
 const cur = () => bots.find((q) => q.view.you === q.view.hand!.turn)!;
 const quick = async () => { await synced(); const q = cur(); await q.move({ t: 'draw' }); const h = q.view.hand!.mine; await q.move({ t: 'discard', card: h.find((c) => !isWild(c))! }); await synced(); };
