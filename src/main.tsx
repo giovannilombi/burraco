@@ -1,0 +1,107 @@
+import '@fontsource-variable/sofia-sans/index.css';
+import '@fontsource/sofia-sans-extra-condensed/latin-700.css';
+import '@fontsource/sofia-sans-extra-condensed/latin-900.css';
+import './style.css';
+import { render } from 'preact';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import { modeLabel, type View } from '../shared/engine';
+import type { ClientMsg, RoomInfo } from '../shared/protocol';
+import { resetFly, snapshot } from './fly';
+import { Game } from './Game';
+import { Home, Join, Lobby, Notice } from './Home';
+import { Connection, type NetStatus } from './net';
+import { applyPrefs, forgetGame, saveGame, savedGames } from './prefs';
+
+applyPrefs();
+
+function App() {
+  const [path, setPath] = useState(location.pathname);
+  useEffect(() => {
+    const f = () => setPath(location.pathname);
+    addEventListener('popstate', f);
+    return () => removeEventListener('popstate', f);
+  }, []);
+  const go = useCallback((p: string) => { history.pushState(null, '', p); setPath(p); scrollTo(0, 0); }, []);
+  const code = path.match(/^\/p\/([a-z2-9]{6})\/?$/i)?.[1].toUpperCase();
+  if (code) return <Room key={code} code={code} home={() => go('/')} />;
+  return <Home go={go} />;
+}
+
+function Room({ code, home }: { code: string; home: () => void }) {
+  const [known, setKnown] = useState(() => savedGames().some((g) => g.code === code));
+  const [info, setInfo] = useState<RoomInfo | 'gone' | 'offline' | null>(null);
+  const [try_, setTry] = useState(0);
+  useEffect(() => {
+    if (known) return;
+    setInfo(null);
+    fetch(`/api/rooms/${code}`)
+      .then(async (r) => setInfo(r.ok ? await r.json() : r.status === 404 ? 'gone' : 'offline'))
+      .catch(() => setInfo('offline'));
+  }, [known, try_]);
+  if (known) return <Live code={code} home={home} />;
+  if (!info) return <div class="loading" aria-label="Carico la partita" />;
+  if (info === 'gone') return <Notice title="Partita non trovata" text="Il link è sbagliato oppure la partita è scaduta. Puoi crearne una nuova." onExit={home} />;
+  if (info === 'offline') return <Notice title="Sei offline" text="Controlla la connessione e riprova." onExit={() => setTry(try_ + 1)} action="Riprova" />;
+  if (info.full) return <Full home={home} />;
+  return <Join info={info} onJoin={() => setKnown(true)} />;
+}
+const Full = ({ home }: { home: () => void }) => (
+  <Notice title="Tavolo al completo" text="Questa partita ha già due giocatori. Se sei uno dei due, apri il link dallo stesso dispositivo e browser con cui sei entrato." onExit={home} />
+);
+
+function Live({ code, home }: { code: string; home: () => void }) {
+  const [state, setState] = useState<{ view: View; at: number } | null>(null);
+  const [net, setNet] = useState<NetStatus>('connecting');
+  const [end, setEnd] = useState<'full' | 'gone' | null>(null);
+  const [error, setError] = useState<{ msg: string; n: number } | null>(null);
+  const [reaction, setReaction] = useState<{ i: number; n: number } | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const conn = useRef<Connection | null>(null);
+  useEffect(() => {
+    resetFly();
+    let clear = 0;
+    const c = new Connection(code, (m) => {
+      if (m.t === 'state') {
+        snapshot();
+        setState({ view: m.view, at: performance.now() });
+        setEpoch((n) => n + 1);
+        saveGame({ code, rival: m.view.names[m.view.you ? 0 : 1], mode: modeLabel(m.view.options.mode), at: Date.now() });
+      } else if (m.t === 'err') {
+        setError((e) => ({ msg: m.msg, n: (e?.n ?? 0) + 1 }));
+        setEpoch((n) => n + 1);
+      } else if (m.t === 'react') {
+        setReaction((r) => ({ i: m.i, n: (r?.n ?? 0) + 1 }));
+        clearTimeout(clear);
+        clear = window.setTimeout(() => setReaction(null), 2600);
+      } else {
+        forgetGame(code);
+        setEnd(m.t);
+      }
+    }, setNet);
+    conn.current = c;
+    return () => { clearTimeout(clear); c.close(); };
+  }, [code]);
+
+  // Schermo sempre acceso durante la partita.
+  const live = state?.view.status === 'playing';
+  useEffect(() => {
+    if (!live) return;
+    let lock: WakeLockSentinel | undefined, off = false;
+    const get = () => {
+      if (!document.hidden) navigator.wakeLock?.request('screen').then((l) => { if (off) void l.release(); else lock = l; }).catch(() => {});
+    };
+    get();
+    document.addEventListener('visibilitychange', get);
+    return () => { off = true; document.removeEventListener('visibilitychange', get); void lock?.release(); };
+  }, [live]);
+
+  const send = useCallback((m: ClientMsg) => conn.current?.send(m) ?? false, []);
+  if (end === 'full') return <Full home={home} />;
+  if (end === 'gone') return <Notice title="Partita scaduta" text="Le partite restano aperte per due settimane dall’ultima mossa. Puoi crearne una nuova." onExit={home} />;
+  if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
+  if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;
+  return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} reaction={reaction} error={error} send={send} onExit={home} />;
+}
+
+render(<App />, document.getElementById('app')!);
+if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');

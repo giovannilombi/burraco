@@ -1,0 +1,83 @@
+import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { prefs, token } from './prefs';
+
+export type NetStatus = 'connecting' | 'open' | 'lost' | 'closed';
+
+export class Connection {
+  private ws: WebSocket | null = null;
+  private tries = 0;
+  private dead = false;
+  private retry = 0;
+  private beat = 0;
+  private lastPong = 0;
+
+  constructor(private code: string, private onMsg: (m: ServerMsg) => void, private onStatus: (s: NetStatus) => void) {
+    this.open();
+    this.beat = window.setInterval(this.ping, 15000);
+    document.addEventListener('visibilitychange', this.wake);
+    addEventListener('online', this.wake);
+  }
+  private open() {
+    clearTimeout(this.retry);
+    this.onStatus(this.tries ? 'lost' : 'connecting');
+    const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/rooms/${this.code}/ws`);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.lastPong = Date.now();
+      ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name }));
+    };
+    ws.onmessage = (e) => {
+      if (ws !== this.ws) return;
+      this.lastPong = Date.now();
+      if (e.data === 'pong') return;
+      const m: ServerMsg = JSON.parse(e.data);
+      if (m.t === 'full' || m.t === 'gone') this.close();
+      else {
+        this.tries = 0;
+        this.onStatus('open');
+      }
+      this.onMsg(m);
+    };
+    ws.onclose = () => {
+      if (ws !== this.ws || this.dead) return;
+      this.onStatus('lost');
+      this.retry = window.setTimeout(() => this.open(), Math.min(500 * 2 ** this.tries++, 8000));
+    };
+  }
+  private ping = () => {
+    if (this.dead || this.ws?.readyState !== WebSocket.OPEN) return;
+    if (Date.now() - this.lastPong > 35000) this.reopen();
+    else this.ws.send('ping');
+  };
+  private reopen() {
+    const old = this.ws;
+    this.ws = null;
+    old?.close();
+    this.tries = 1;
+    this.open();
+  }
+  /** Android sospende i socket in background: al ritorno si verifica subito la connessione. */
+  private wake = () => {
+    if (this.dead || document.hidden) return;
+    if (this.ws?.readyState !== WebSocket.OPEN) return this.reopen();
+    const t = Date.now();
+    this.ws.send('ping');
+    window.setTimeout(() => {
+      if (!this.dead && this.lastPong < t) this.reopen();
+    }, 2500);
+  };
+  send(m: ClientMsg): boolean {
+    if (this.ws?.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify(m));
+    return true;
+  }
+  close() {
+    this.dead = true;
+    clearInterval(this.beat);
+    clearTimeout(this.retry);
+    document.removeEventListener('visibilitychange', this.wake);
+    removeEventListener('online', this.wake);
+    this.ws?.close();
+    this.onStatus('closed');
+  }
+}

@@ -1,0 +1,163 @@
+import { useEffect, useState } from 'preact/hooks';
+import { modeLabel, type Mode, type Options } from '../shared/engine';
+import type { RoomInfo } from '../shared/protocol';
+import { forgetGame, prefs, saveGame, savedGames, setPrefs, token } from './prefs';
+import { Rules, SettingsForm } from './Settings';
+import { CardFace, Icon, Seg, Sheet } from './ui';
+
+// L'evento di installazione può arrivare prima del montaggio della pagina.
+let installEvent: any = null;
+const installSubs = new Set<() => void>();
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; installSubs.forEach((f) => f()); });
+addEventListener('appinstalled', () => { installEvent = null; installSubs.forEach((f) => f()); });
+
+const HERO = [4, 5, 6, 7, 8, 9, 10].map((i) => 13 + i);
+const Hero = () => (
+  <div class="hero" aria-hidden="true">
+    {HERO.map((c, i) => <CardFace key={c} c={c} cls="v" style={{ '--i': i - 3 }} />)}
+  </div>
+);
+const NameField = ({ value, set }: { value: string; set: (v: string) => void }) => (
+  <label class="field"><span>Il tuo nome</span>
+    <input value={value} maxLength={16} autocomplete="nickname" enterkeyhint="done" onInput={(e) => set(e.currentTarget.value)} />
+  </label>
+);
+
+type Kind = '1005' | '2005' | '3005' | 'custom' | 'hands' | 'single';
+export function Home({ go }: { go: (path: string) => void }) {
+  const [name, setName] = useState(prefs.name);
+  const [kind, setKind] = useState<Kind>('2005');
+  const [target, setTarget] = useState('1500');
+  const [hands, setHands] = useState(4);
+  const [secs, setSecs] = useState<0 | 60 | 90>(0);
+  const [panel, setPanel] = useState<'new' | 'rules' | 'settings' | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [games, setGames] = useState(savedGames);
+  const [, bump] = useState(0);
+  useEffect(() => {
+    const f = () => bump((n) => n + 1);
+    installSubs.add(f);
+    return () => void installSubs.delete(f);
+  }, []);
+
+  const mode: Mode = kind === 'hands' ? { type: 'hands', count: hands } : kind === 'single' ? { type: 'single' } : { type: 'points', target: Number(kind === 'custom' ? target : kind) };
+  const create = async (e: Event) => {
+    e.preventDefault();
+    if (!name.trim()) return setErr('Scrivi il tuo nome');
+    if (mode.type === 'points' && !(Number.isInteger(mode.target) && mode.target >= 100 && mode.target <= 20000)) return setErr('Scegli un traguardo tra 100 e 20000 punti');
+    setBusy(true);
+    setErr('');
+    setPrefs({ name: name.trim() });
+    try {
+      const options: Options = { mode, turnSecs: secs };
+      const r = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.trim(), options, token }) });
+      const b = (await r.json()) as { code?: string; error?: string };
+      if (!b.code) throw new Error(b.error);
+      saveGame({ code: b.code, rival: null, mode: modeLabel(mode), at: Date.now() });
+      go(`/p/${b.code}`);
+    } catch (x) {
+      setErr((x instanceof TypeError ? '' : (x as Error).message) || 'Connessione assente. Controlla la rete e riprova');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main class="home">
+      <Hero />
+      <h1>Burraco</h1>
+      <p class="lead">Uno contro uno, con chi vuoi tu.</p>
+      <button class="btn main xl" onClick={() => setPanel('new')}>Crea una partita</button>
+      {games.length > 0 && (
+        <section class="resume">
+          <h2>Riprendi</h2>
+          {games.map((g) => (
+            <div class="saved" key={g.code}>
+              <button onClick={() => go(`/p/${g.code}`)}><b>{g.rival ? `Con ${g.rival}` : 'In attesa di un avversario'}</b><span>{g.mode}</span></button>
+              <button class="icon" aria-label="Togli dall’elenco" onClick={() => { forgetGame(g.code); setGames(savedGames()); }}><Icon n="close" /></button>
+            </div>
+          ))}
+        </section>
+      )}
+      <nav class="links">
+        <button onClick={() => setPanel('rules')}>Regole</button>
+        <button onClick={() => setPanel('settings')}>Impostazioni</button>
+        {installEvent && <button onClick={() => installEvent.prompt()}>Installa l’app</button>}
+      </nav>
+      {panel === 'rules' && <Sheet title="Regole" onClose={() => setPanel(null)}><Rules /></Sheet>}
+      {panel === 'settings' && <Sheet title="Impostazioni" onClose={() => setPanel(null)}><SettingsForm /></Sheet>}
+      {panel === 'new' && (
+        <Sheet title="Nuova partita" onClose={() => setPanel(null)}>
+          <form onSubmit={create} noValidate>
+            <NameField value={name} set={setName} />
+            <fieldset>
+              <legend>Come si vince</legend>
+              <div class="modes">
+                {([['1005', '1005', 'punti'], ['2005', '2005', 'punti'], ['3005', '3005', 'punti'], ['custom', 'Custom', 'punti a scelta'], ['hands', 'Chiusure', 'mani fisse'], ['single', 'Libero', 'mano secca']] as [Kind, string, string][]).map(([k, a, b]) => (
+                  <button type="button" key={k} aria-pressed={kind === k} onClick={() => setKind(k)}><b>{a}</b><span>{b}</span></button>
+                ))}
+              </div>
+              {kind === 'custom' && <label class="field"><span>Punti da raggiungere</span><input type="number" inputMode="numeric" min={100} max={20000} value={target} onInput={(e) => setTarget(e.currentTarget.value)} /></label>}
+              {kind === 'hands' && (
+                <div class="stepper"><span>Numero di mani</span>
+                  <button type="button" aria-label="Una in meno" disabled={hands <= 1} onClick={() => setHands(hands - 1)}>−</button><b>{hands}</b>
+                  <button type="button" aria-label="Una in più" disabled={hands >= 30} onClick={() => setHands(hands + 1)}>+</button>
+                </div>
+              )}
+              <p class="dim">{mode.type === 'points' ? 'Vince chi supera il traguardo a fine mano. Se lo superate entrambi, chi ha più punti.' : mode.type === 'hands' ? 'Alla fine delle mani vince chi ha più punti.' : 'Una sola mano: vince chi fa più punti.'}</p>
+            </fieldset>
+            <fieldset>
+              <legend>Tempo per turno</legend>
+              <Seg label="Tempo per turno" value={secs} onChange={setSecs} options={[[0, 'Senza limite'], [60, '60 secondi'], [90, '90 secondi']]} />
+            </fieldset>
+            {err && <p class="error" role="alert">{err}</p>}
+            <button class="btn main xl" disabled={busy}>{busy ? 'Creo la partita…' : 'Crea e invita'}</button>
+          </form>
+        </Sheet>
+      )}
+    </main>
+  );
+}
+
+const timeLabel = (o: Options) => (o.turnSecs ? `${o.turnSecs} secondi per turno` : 'Senza limite di tempo');
+
+export function Join({ info, onJoin }: { info: RoomInfo; onJoin: () => void }) {
+  const [name, setName] = useState(prefs.name);
+  return (
+    <main class="home">
+      <Hero />
+      <h1>{info.host} ti sfida</h1>
+      <p class="lead">{modeLabel(info.options.mode)}. {timeLabel(info.options)}.</p>
+      <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPrefs({ name: name.trim() }); onJoin(); } }}>
+        <NameField value={name} set={setName} />
+        <button class="btn main xl" disabled={!name.trim()}>Entra e gioca</button>
+      </form>
+    </main>
+  );
+}
+
+export function Lobby({ code, options, onExit }: { code: string; options: Options; onExit: () => void }) {
+  const link = `${location.origin}/p/${code}`;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* il link resta selezionabile */ }
+  };
+  return (
+    <main class="home lobby">
+      <Hero />
+      <h1>Invita chi vuoi battere</h1>
+      <p class="lead">{modeLabel(options.mode)}. {timeLabel(options)}. Si parte appena entra il secondo giocatore, poi il link si blocca.</p>
+      <output class="link">{link.replace(/^https?:\/\//, '')}</output>
+      <div class="row">
+        {'share' in navigator && <button class="btn main xl" onClick={() => navigator.share({ title: 'Burraco', text: 'Giochiamo a burraco?', url: link }).catch(() => {})}><Icon n="share" />Manda il link</button>}
+        <button class={`btn xl ${'share' in navigator ? '' : 'main'}`} onClick={copy}><Icon n="copy" />{copied ? 'Copiato' : 'Copia'}</button>
+      </div>
+      <p class="waiting"><i />Aspetto l’avversario</p>
+      <nav class="links"><button onClick={onExit}>Torna alla home</button></nav>
+    </main>
+  );
+}
+
+export const Notice = ({ title, text, onExit, action = 'Torna alla home' }: { title: string; text: string; onExit: () => void; action?: string }) => (
+  <main class="home"><Hero /><h1>{title}</h1><p class="lead">{text}</p><button class="btn main xl" onClick={onExit}>{action}</button></main>
+);
