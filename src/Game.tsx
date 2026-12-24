@@ -5,6 +5,7 @@ import { EXTRA_SECS, REACTIONS, type ClientMsg } from '../shared/protocol';
 import { fly } from './fly';
 import { Hand } from './Hand';
 import { load, store } from './prefs';
+import { DeviceLink } from './DeviceLink';
 import { Rules, SettingsForm } from './Settings';
 import { byColor, byScale } from './sort';
 import { buzz, sfx } from './sound';
@@ -16,6 +17,7 @@ type Sort = 'libero' | 'colore' | 'scala';
 export interface Props {
   view: View; at: number; epoch: number; lost: boolean; reaction: { i: number; n: number } | null;
   error: { msg: string; n: number } | null; send: (m: ClientMsg) => boolean; onExit: () => void;
+  device: { url: string | null; linked: number }; onDevice: () => void;
 }
 
 function useCountdown(view: View, at: number) {
@@ -31,7 +33,7 @@ function useCountdown(view: View, at: number) {
   return { stage: t.stage, secs: Math.ceil(left / 1000), frac: left / t.total };
 }
 
-export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: Props) {
+export function Game({ view, at, epoch, lost, reaction, error, send, onExit, device, onDevice }: Props) {
   const h = view.hand!;
   const you = view.you, opp = other(you);
   const rival = view.names[opp] ?? 'Avversario';
@@ -44,7 +46,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
   const [selected, setSelected] = useState<Set<Card>>(new Set());
   const [hover, setHover] = useState<{ t: string | null; cards: Card[] }>({ t: null, cards: [] });
   const [toast, setToast] = useState<{ msg: string; kind: string; n: number } | null>(null);
-  const [panel, setPanel] = useState<'menu' | 'pile' | 'rules' | 'resign' | 'react' | null>(null);
+  const [panel, setPanel] = useState<'menu' | 'pile' | 'rules' | 'resign' | 'react' | 'device' | null>(null);
   const [peek, setPeek] = useState(false);
   // L'ultima mossa resta visibile un attimo prima del riepilogo.
   const [settled, setSettled] = useState(view.status !== 'playing');
@@ -87,6 +89,12 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
     return () => clearTimeout(t);
   }, [toast?.n]);
   useEffect(() => { if (error) { say(error.msg, 'err'); buzz(60); } }, [error?.n]);
+
+  useEffect(() => {
+    if (!device.linked) return;
+    setPanel((p) => (p === 'device' ? null : p));
+    say('Nuovo dispositivo collegato: puoi giocare da lì');
+  }, [device.linked]);
 
   // Reazioni agli eventi di gioco: animazioni, suoni, messaggi.
   const lastEv = useRef(view.ev?.n ?? 0);
@@ -286,9 +294,11 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit }: P
             <button class="btn" onClick={() => setPanel('rules')}>Regole</button>
             <button class="btn" onClick={onExit}>Torna alla home</button>
           </div>
+          <button class="btn" onClick={() => { onDevice(); setPanel('device'); }}>Cambia dispositivo</button>
           <button class="btn danger" onClick={() => setPanel('resign')}>Abbandona la partita</button>
         </Sheet>
       )}
+      {panel === 'device' && <Sheet title="Cambia dispositivo" onClose={() => setPanel(null)}><DeviceLink url={device.url} lost={lost} /></Sheet>}
       {panel === 'rules' && <Sheet title="Regole" onClose={() => setPanel(null)}><Rules /></Sheet>}
       {panel === 'resign' && (
         <Sheet title="Abbandonare la partita?" onClose={() => setPanel(null)}>

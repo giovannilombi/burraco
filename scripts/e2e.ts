@@ -118,5 +118,21 @@ while (hands < 2) {
   if (t > 600) throw new Error('partita troppo lunga');
 }
 await A.reload(); await A.waitForSelector('.hand .card'); ok(true, 'ricarica e rientro in partita');
+
+// Cambio dispositivo
+await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click();
+await A.waitForSelector('.qr svg'); await wait(300); await shot(A, '40-dispositivo');
+const link = (await A.locator('.sheet .link').getAttribute('data-url'))!;
+const D = await open(1280, 720, false, 1);
+await D.goto(link); await D.waitForSelector('.hand .card'); await wait(400);
+const handOf = (p: Page) => p.evaluate(() => [...document.querySelectorAll<HTMLElement>('.hand .card')].map((e) => e.dataset.c).sort().join());
+ok(await handOf(D) === await handOf(A), 'secondo dispositivo: stessa mano'); ok(!D.url().includes('#'), 'codice tolto dall’indirizzo');
+ok(await A.locator('.sheet').count() === 0, 'primo dispositivo avvisato');
+await D.reload(); await D.waitForSelector('.hand .card'); ok(true, 'secondo dispositivo rientra senza link');
+const E = await open(412, 915, true);
+await E.goto(link); await E.waitForSelector('text=Link non più valido'); ok(true, 'link usabile una volta sola');
+const nB = await handOf(B); await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click(); await A.waitForSelector('.qr svg');
+await B.goto((await A.locator('.sheet .link').getAttribute('data-url'))!); await B.waitForSelector('.hand .card'); await wait(300);
+ok(await handOf(B) === nB, 'l’avversario che apre il link vede solo le proprie carte');
 console.log('turni', t, 'errori', errors);
 await b.close(); process.exit(errors.length ? 1 : 0);

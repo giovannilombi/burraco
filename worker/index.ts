@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { autoMove, deal, newMatch, other, parseOptions, play, resign, RuleError, startMatch, viewFor, type Match, type Options, type Seat } from '../shared/engine';
-import { ALERT_SECS, EXTRA_SECS, REACTIONS, type ClientMsg, type RoomInfo, type ServerMsg } from '../shared/protocol';
+import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, type ClientMsg, type RoomInfo, type ServerMsg } from '../shared/protocol';
 
 interface Env { ROOMS: DurableObjectNamespace<Room>; ASSETS: Fetcher }
 
@@ -48,10 +48,15 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 interface Timer { stage: 'turn' | 'alert' | 'extra'; deadline: number; total: number }
+interface DeviceLink { code: string; until: number }
 interface RoomData {
   code: string;
   match: Match;
   tokens: [string, string | null];
+  /** Altri dispositivi collegati, per posto (assente nelle partite più vecchie). */
+  extra?: [string[], string[]];
+  /** Link monouso per aggiungere un dispositivo, uno per posto. */
+  links?: [DeviceLink | null, DeviceLink | null];
   timer: Timer | null;
   touched: number;
 }
@@ -114,6 +119,18 @@ export class Room extends DurableObject<Env> {
   private async hello(ws: WebSocket, d: RoomData, msg: ClientMsg & { t: 'hello' }) {
     if (!validToken(msg.token)) return ws.close(4000, 'Token non valido');
     let seat = d.tokens.indexOf(msg.token) as Seat | -1;
+    if (seat === -1) seat = (d.extra?.findIndex((x) => x.includes(msg.token)) ?? -1) as Seat | -1;
+    if (seat === -1 && typeof msg.link === 'string') {
+      seat = (d.links?.findIndex((l) => l && l.code === msg.link && l.until > Date.now()) ?? -1) as Seat | -1;
+      if (seat === -1) {
+        this.send(ws, { t: 'badlink' });
+        return ws.close(4001, 'Link non valido');
+      }
+      d.links![seat] = null;
+      d.extra ??= [[], []];
+      d.extra[seat] = [...d.extra[seat], msg.token].slice(-4);
+      for (const s of this.ctx.getWebSockets()) if (this.seatOf(s) === seat) this.send(s, { t: 'linked' });
+    }
     if (seat === -1) {
       const name = cleanName(msg.name);
       if (d.tokens[1] || !name) {
@@ -163,6 +180,13 @@ export class Room extends DurableObject<Env> {
           this.startTimer(3);
         }
         break;
+      case 'link': {
+        const code = crypto.randomUUID().replaceAll('-', '');
+        d.links ??= [null, null];
+        d.links[seat] = { code, until: Date.now() + LINK_MINUTES * 60_000 };
+        await this.save();
+        return this.send(ws, { t: 'link', code });
+      }
       case 'resign':
         resign(m, seat);
         d.timer = null;

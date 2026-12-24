@@ -5,12 +5,12 @@ import './style.css';
 import { render } from 'preact';
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { modeLabel, type View } from '../shared/engine';
-import type { ClientMsg, RoomInfo } from '../shared/protocol';
+import { LINK_MINUTES, type ClientMsg, type RoomInfo } from '../shared/protocol';
 import { resetFly, snapshot } from './fly';
 import { Game } from './Game';
 import { Home, Join, Lobby, Notice } from './Home';
 import { Connection, type NetStatus } from './net';
-import { applyPrefs, forgetGame, saveGame, savedGames } from './prefs';
+import { applyPrefs, forgetGame, prefs, saveGame, savedGames, setPrefs } from './prefs';
 
 applyPrefs();
 
@@ -28,7 +28,14 @@ function App() {
 }
 
 function Room({ code, home }: { code: string; home: () => void }) {
-  const [known, setKnown] = useState(() => savedGames().some((g) => g.code === code));
+  const [link] = useState(() => location.hash.match(/^#dispositivo=([0-9a-f]{32})$/)?.[1]);
+  const [known, setKnown] = useState(() => !!link || savedGames().some((g) => g.code === code));
+  useEffect(() => {
+    // Link aperto in una scheda già su questa partita: cambia solo l'hash, quindi si ricarica.
+    const f = () => { if (location.hash.startsWith('#dispositivo=')) location.reload(); };
+    addEventListener('hashchange', f);
+    return () => removeEventListener('hashchange', f);
+  }, []);
   const [info, setInfo] = useState<RoomInfo | 'gone' | 'offline' | null>(null);
   const [try_, setTry] = useState(0);
   useEffect(() => {
@@ -38,7 +45,7 @@ function Room({ code, home }: { code: string; home: () => void }) {
       .then(async (r) => setInfo(r.ok ? await r.json() : r.status === 404 ? 'gone' : 'offline'))
       .catch(() => setInfo('offline'));
   }, [known, try_]);
-  if (known) return <Live code={code} home={home} />;
+  if (known) return <Live code={code} link={link} home={home} />;
   if (!info) return <div class="loading" aria-label="Carico la partita" />;
   if (info === 'gone') return <Notice title="Partita non trovata" text="Il link è sbagliato oppure la partita è scaduta. Puoi crearne una nuova." onExit={home} />;
   if (info === 'offline') return <Notice title="Sei offline" text="Controlla la connessione e riprova." onExit={() => setTry(try_ + 1)} action="Riprova" />;
@@ -46,23 +53,26 @@ function Room({ code, home }: { code: string; home: () => void }) {
   return <Join info={info} onJoin={() => setKnown(true)} />;
 }
 const Full = ({ home }: { home: () => void }) => (
-  <Notice title="Tavolo al completo" text="Questa partita ha già due giocatori. Se sei uno dei due, apri il link dallo stesso dispositivo e browser con cui sei entrato." onExit={home} />
+  <Notice title="Tavolo al completo" text="Questa partita ha già due giocatori. Se sei uno dei due, rientra dal dispositivo con cui giochi: da lì, nel menu, trovi “Cambia dispositivo”." onExit={home} />
 );
 
-function Live({ code, home }: { code: string; home: () => void }) {
+function Live({ code, link, home }: { code: string; link?: string; home: () => void }) {
   const [state, setState] = useState<{ view: View; at: number } | null>(null);
   const [net, setNet] = useState<NetStatus>('connecting');
-  const [end, setEnd] = useState<'full' | 'gone' | null>(null);
+  const [end, setEnd] = useState<'full' | 'gone' | 'badlink' | null>(null);
   const [error, setError] = useState<{ msg: string; n: number } | null>(null);
   const [reaction, setReaction] = useState<{ i: number; n: number } | null>(null);
   const [epoch, setEpoch] = useState(0);
+  const [device, setDevice] = useState<{ url: string | null; linked: number }>({ url: null, linked: 0 });
   const conn = useRef<Connection | null>(null);
   useEffect(() => {
     resetFly();
     let clear = 0;
-    const c = new Connection(code, (m) => {
+    const c = new Connection(code, link, (m) => {
       if (m.t === 'state') {
         snapshot();
+        if (location.hash) history.replaceState(null, '', location.pathname);
+        if (!prefs.name) setPrefs({ name: m.view.names[m.view.you]! });
         setState({ view: m.view, at: performance.now() });
         setEpoch((n) => n + 1);
         saveGame({ code, rival: m.view.names[m.view.you ? 0 : 1], mode: modeLabel(m.view.options.mode), at: Date.now() });
@@ -73,6 +83,10 @@ function Live({ code, home }: { code: string; home: () => void }) {
         setReaction((r) => ({ i: m.i, n: (r?.n ?? 0) + 1 }));
         clearTimeout(clear);
         clear = window.setTimeout(() => setReaction(null), 2600);
+      } else if (m.t === 'link') {
+        setDevice((d) => ({ ...d, url: `${location.origin}/p/${code}#dispositivo=${m.code}` }));
+      } else if (m.t === 'linked') {
+        setDevice((d) => ({ url: null, linked: d.linked + 1 }));
       } else {
         forgetGame(code);
         setEnd(m.t);
@@ -97,10 +111,12 @@ function Live({ code, home }: { code: string; home: () => void }) {
 
   const send = useCallback((m: ClientMsg) => conn.current?.send(m) ?? false, []);
   if (end === 'full') return <Full home={home} />;
+  if (end === 'badlink') return <Notice title="Link non più valido" text={`Il link per cambiare dispositivo dura ${LINK_MINUTES} minuti e funziona una volta sola. Creane uno nuovo dal menu della partita, sull’altro dispositivo.`} onExit={home} />;
   if (end === 'gone') return <Notice title="Partita scaduta" text="Le partite restano aperte per due settimane dall’ultima mossa. Puoi crearne una nuova." onExit={home} />;
   if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
   if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;
-  return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} reaction={reaction} error={error} send={send} onExit={home} />;
+  return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} reaction={reaction} error={error} send={send} onExit={home}
+    device={device} onDevice={() => { setDevice((d) => ({ ...d, url: null })); send({ t: 'link' }); }} />;
 }
 
 render(<App />, document.getElementById('app')!);

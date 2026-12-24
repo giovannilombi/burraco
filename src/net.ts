@@ -11,7 +11,7 @@ export class Connection {
   private beat = 0;
   private lastPong = 0;
 
-  constructor(private code: string, private onMsg: (m: ServerMsg) => void, private onStatus: (s: NetStatus) => void) {
+  constructor(private code: string, private link: string | undefined, private onMsg: (m: ServerMsg) => void, private onStatus: (s: NetStatus) => void) {
     this.open();
     this.beat = window.setInterval(this.ping, 15000);
     document.addEventListener('visibilitychange', this.wake);
@@ -24,14 +24,14 @@ export class Connection {
     this.ws = ws;
     ws.onopen = () => {
       this.lastPong = Date.now();
-      ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name }));
+      ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name, link: this.link }));
     };
     ws.onmessage = (e) => {
       if (ws !== this.ws) return;
       this.lastPong = Date.now();
       if (e.data === 'pong') return;
       const m: ServerMsg = JSON.parse(e.data);
-      if (m.t === 'full' || m.t === 'gone') this.close();
+      if (m.t === 'full' || m.t === 'gone' || m.t === 'badlink') this.close();
       else {
         this.tries = 0;
         this.onStatus('open');
