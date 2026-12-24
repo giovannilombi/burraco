@@ -167,6 +167,8 @@ export interface Match {
   winner: Seat | 'draw' | null;
   resigned: boolean;
   ev: GameEvent | null;
+  /** Turni completati (assente nelle partite più vecchie). */
+  turns?: number;
 }
 export type Move =
   | { t: 'draw' }
@@ -251,6 +253,7 @@ export function play(m: Match, seat: Seat, mv: Move, auto = false) {
     if (closing) return endHand(m, seat);
     if (h.stock.length <= 2) return endHand(m, null);
     h.turn = other(seat);
+    m.turns = (m.turns ?? 0) + 1;
     h.phase = 'draw';
     h.forbidden = null;
     return;
@@ -403,8 +406,11 @@ export interface View {
     turn: Seat; phase: 'draw' | 'play'; forbidden: Card | null; drawn: Card[]; laid: Card[];
   };
   timer: null | { stage: 'turn' | 'alert' | 'extra'; left: number; total: number };
+  /** Ultima emoticon ricevuta e quante ne puoi ancora mandare in questo turno. */
+  react: null | { n: number; i: number; age: number };
+  reactLeft: number;
 }
-export function viewFor(m: Match, you: Seat): Omit<View, 'code' | 'online' | 'timer'> {
+export function viewFor(m: Match, you: Seat): Omit<View, 'code' | 'online' | 'timer' | 'react' | 'reactLeft'> {
   const h = m.hand;
   const { options, names, status, scores, history, ready, winner, resigned } = m;
   const mine = h?.turn === you;

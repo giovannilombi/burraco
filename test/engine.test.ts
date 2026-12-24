@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Card, isWild, sumPoints } from '../shared/cards';
 import { byColor, byScale } from '../src/sort';
+import { pack } from '../src/pack';
 import { arrange, autoMove, deal, discardProblem, extend, finishProblem, grade, newMatch, play, RuleError, startMatch, viewFor, type Match, type Seat } from '../shared/engine';
 
 const S: Record<string, number> = { p: 0, c: 1, f: 2, q: 3 };
@@ -195,5 +196,53 @@ describe('partite simulate', () => {
     const d = Array.from({ length: 108 }, (_, i) => i);
     expect(d.filter(isWild).length).toBe(12);
     expect(sumPoints(d)).toBe(4 * 30 + 8 * 20 + 8 * 15 + 48 * 10 + 40 * 5);
+  });
+});
+
+describe('disposizione a terra', () => {
+  const run = (n: number, s: number, at: number) => ({ id: at, type: 'run' as const, wild: -1, cards: Array.from({ length: n }, (_, i) => s * 13 + 2 + i) });
+  const tris = (r: number, at: number) => ({ id: at, type: 'set' as const, wild: -1, cards: [r, r + 13, r + 26] });
+  const check = (p: ReturnType<typeof pack>, W: number, h: number) => {
+    expect(p.width).toBeLessThanOrEqual(W);
+    const box = p.placed.map((x) => ({ l: x.left, r: x.left + p.w, t: x.top, b: x.top + x.total + 18 }));
+    for (const [i, a] of box.entries()) {
+      expect(a.b).toBeLessThanOrEqual(h);
+      for (const b of box.slice(i + 1)) expect(a.l >= b.r || b.l >= a.r || a.t >= b.b || b.t >= a.b).toBe(true);
+    }
+  };
+  it('una serie lunga e tanti tris: niente scorrimento e carte grandi', () => {
+    const ms = [run(11, 0, 1), ...Array.from({ length: 10 }, (_, i) => tris(i + 2, i + 2))];
+    for (const [W, h] of [[360, 175], [360, 210], [412, 280], [1150, 300]]) {
+      const p = pack(ms, W, h, W > 900);
+      check(p, W, h);
+      expect(p.w).toBeGreaterThanOrEqual(28);
+    }
+    expect(pack(ms, 412, 280, false).w).toBeGreaterThanOrEqual(38);
+  });
+  it('poche combinazioni restano una per colonna, in ordine', () => {
+    const p = pack([tris(3, 1), tris(4, 2), tris(5, 3)], 412, 280, false);
+    expect(p.placed.map((x) => x.top)).toEqual([8, 8, 8]);
+    expect(p.placed[0].left).toBeLessThan(p.placed[1].left);
+  });
+  it('non si blocca né perde combinazioni in spazi minimi', () => {
+    const ms = [run(11, 0, 1), run(11, 1, 2), run(11, 2, 3), ...Array.from({ length: 9 }, (_, i) => tris(i + 2, i + 4))];
+    for (const W of [0, 40, 120, 360, 800]) for (const h of [0, 20, 60, 80, 90, 120, 400])
+      for (let n = 0; n <= ms.length; n++) expect(pack(ms.slice(0, n), W, h, W > h).placed.length).toBe(n);
+  });
+  it('nelle partite simulate non si scorre mai sul telefono', () => {
+    let min = 99, n = 0;
+    for (let seed = 0; seed < 60; seed++) {
+      const rng = seeded(seed), m = newMatch({ mode: { type: 'single' }, turnSecs: 0 }, 'A');
+      startMatch(m, rng, 0);
+      while (m.status === 'playing') {
+        botTurn(m, rng);
+        for (const ms of m.hand!.melds) {
+          const p = pack(ms, 360, 190, false);
+          check(p, 360, 190);
+          if (ms.length) { min = Math.min(min, p.w); n++; }
+        }
+      }
+    }
+    console.log(`disposizioni ${n}, carta più stretta ${min}px`);
   });
 });

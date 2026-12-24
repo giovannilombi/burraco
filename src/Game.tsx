@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { cardName, isWild, rank, RANKS, suit, type Card } from '../shared/cards';
 import { arrange, BONUS, discardProblem, extend, finishProblem, modeLabel, other, tablePoints, type Meld, type Move, type Seat, type SeatResult, type View } from '../shared/engine';
-import { EXTRA_SECS, REACTIONS, type ClientMsg } from '../shared/protocol';
+import { EXTRA_SECS, type ClientMsg } from '../shared/protocol';
 import { fly } from './fly';
 import { Hand } from './Hand';
 import { load, store } from './prefs';
 import { DeviceLink } from './DeviceLink';
+import { FLOAT_MS, FloatingReaction, ReactionPicker } from './Reactions';
 import { Rules, SettingsForm } from './Settings';
 import { byColor, byScale } from './sort';
 import { buzz, sfx } from './sound';
@@ -15,7 +16,7 @@ import { CardFace, Icon, Sheet, Suit } from './ui';
 type Sort = 'libero' | 'colore' | 'scala';
 
 export interface Props {
-  view: View; at: number; epoch: number; lost: boolean; reaction: { i: number; n: number } | null;
+  view: View; at: number; epoch: number; lost: boolean;
   error: { msg: string; n: number } | null; send: (m: ClientMsg) => boolean; onExit: () => void;
   device: { url: string | null; linked: number }; onDevice: () => void;
 }
@@ -33,7 +34,7 @@ function useCountdown(view: View, at: number) {
   return { stage: t.stage, secs: Math.ceil(left / 1000), frac: left / t.total };
 }
 
-export function Game({ view, at, epoch, lost, reaction, error, send, onExit, device, onDevice }: Props) {
+export function Game({ view, at, epoch, lost, error, send, onExit, device, onDevice }: Props) {
   const h = view.hand!;
   const you = view.you, opp = other(you);
   const rival = view.names[opp] ?? 'Avversario';
@@ -95,6 +96,28 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
     setPanel((p) => (p === 'device' ? null : p));
     say('Nuovo dispositivo collegato: puoi giocare da lì');
   }, [device.linked]);
+
+  // Emoticon dell'avversario: arrivano con lo stato, quindi anche dopo essere rientrati nell'app.
+  const [reaction, setReaction] = useState<{ n: number; i: number } | null>(null);
+  useEffect(() => {
+    const r = view.react, k = `react.${view.code}`;
+    if (!r || r.n === load(k, 0)) return;
+    store(k, r.n);
+    if (r.age > 120_000) return;
+    setReaction({ n: r.n, i: r.i });
+    sfx('react');
+    buzz([40, 60, 40]);
+  }, [view.react?.n]);
+  useEffect(() => {
+    if (!reaction) return;
+    const t = setTimeout(() => setReaction(null), FLOAT_MS);
+    return () => clearTimeout(t);
+  }, [reaction?.n]);
+  const react = (i: number) => {
+    if (send({ t: 'react', i })) return true;
+    say('Connessione assente: sto riprovando', 'err');
+    return false;
+  };
 
   // Reazioni agli eventi di gioco: animazioni, suoni, messaggi.
   const lastEv = useRef(view.ev?.n ?? 0);
@@ -192,6 +215,12 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
     if (canPlay && sel.length === 1) return void doDiscard(sel[0]);
     if (h.pile.length) setPanel('pile');
   };
+  // Il pannello delle emoticon si chiude da solo una volta finite.
+  useEffect(() => {
+    if (panel !== 'react' || view.reactLeft) return;
+    const t = setTimeout(() => setPanel((p) => (p === 'react' ? null : p)), 1800);
+    return () => clearTimeout(t);
+  }, [view.reactLeft]);
   const setSorting = (s: Sort) => { setOrder(cards); setSort(s === sort ? 'libero' : s); };
 
   const seatBar = (s: Seat) => {
@@ -232,7 +261,6 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
             <button class="icon" aria-label="Menu" onClick={() => setPanel('menu')}><Icon n="menu" /></button>
           </div>
         )}
-        {!isYou && reaction && <span class="bubble" key={reaction.n}>{REACTIONS[reaction.i]}</span>}
       </div>
     );
   };
@@ -241,8 +269,8 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
     <div class="game">
       {seatBar(opp)}
       {panel === 'react' && (
-        <div class="reacts" role="menu">
-          {REACTIONS.map((r, i) => <button key={r} role="menuitem" onClick={() => { send({ t: 'react', i }); setPanel(null); }}>{r}</button>)}
+        <div class="reacts">
+          <ReactionPicker left={view.reactLeft} onPick={react} />
         </div>
       )}
       <Zone melds={h.melds[opp]} mine={false} hot={new Set()} laid={laid} canMeld={false} hover={null} empty={`${rival} non ha ancora calato`} />
@@ -276,6 +304,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
       </div>
 
       <div class="fly" aria-hidden="true" />
+      {reaction && <FloatingReaction key={reaction.n} i={reaction.i} from={rival} />}
       <div class="toasts" role="status" aria-live="polite">
         {lost && <div class="toast err">Connessione persa, mi ricollego…</div>}
         {toast && <div key={toast.n} class={`toast ${toast.kind}`}>{toast.msg}</div>}
@@ -316,7 +345,7 @@ export function Game({ view, at, epoch, lost, reaction, error, send, onExit, dev
           <button class="btn main" autofocus onClick={() => send({ t: 'ack' })}>OK</button>
         </Sheet>
       )}
-      {!playing && settled && !peek && <Result view={view} send={send} onPeek={() => setPeek(true)} onExit={onExit} />}
+      {!playing && settled && !peek && <Result view={view} send={send} onReact={react} onPeek={() => setPeek(true)} onExit={onExit} />}
       {!playing && peek && <button class="btn main peek" onClick={() => setPeek(false)}>Vedi il risultato</button>}
     </div>
   );
@@ -334,7 +363,7 @@ function ScoreHistory({ view }: { view: View }) {
   );
 }
 
-function Result({ view, send, onPeek, onExit }: { view: View; send: Props['send']; onPeek: () => void; onExit: () => void }) {
+function Result({ view, send, onReact, onPeek, onExit }: { view: View; send: Props['send']; onReact: (i: number) => boolean; onPeek: () => void; onExit: () => void }) {
   const you = view.you, opp = other(you), rival = view.names[opp];
   const over = view.status === 'over';
   const last = view.resigned ? undefined : view.history[view.history.length - 1];
@@ -369,6 +398,7 @@ function Result({ view, send, onPeek, onExit }: { view: View; send: Props['send'
       <button class="btn main" disabled={view.ready[you]} onClick={() => send({ t: over ? 'rematch' : 'next' })}>
         {view.ready[you] ? `Aspetto ${rival}…` : over ? (view.ready[opp] ? `${rival} vuole la rivincita: accetta` : 'Rivincita') : 'Prossima mano'}
       </button>
+      <ReactionPicker left={view.reactLeft} onPick={onReact} />
       <div class="row">
         <button class="btn" onClick={onPeek}>Vedi il tavolo</button>
         {over && <button class="btn" onClick={onExit}>Torna alla home</button>}

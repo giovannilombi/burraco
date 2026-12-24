@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { autoMove, deal, newMatch, other, parseOptions, play, resign, RuleError, startMatch, viewFor, type Match, type Options, type Seat } from '../shared/engine';
-import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, type ClientMsg, type RoomInfo, type ServerMsg } from '../shared/protocol';
+import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, REACTIONS_PER_TURN, type ClientMsg, type RoomInfo, type ServerMsg } from '../shared/protocol';
 
 interface Env { ROOMS: DurableObjectNamespace<Room>; ASSETS: Fetcher }
 
@@ -57,6 +57,7 @@ export default {
 
 interface Timer { stage: 'turn' | 'alert' | 'extra'; deadline: number; total: number }
 interface DeviceLink { code: string; until: number; misses: number }
+interface Reacts { turn: string; used: number; n: number; i: number; at: number }
 interface RoomData {
   code: string;
   match: Match;
@@ -65,6 +66,8 @@ interface RoomData {
   extra?: [string[], string[]];
   /** Link monouso per aggiungere un dispositivo, uno per posto. */
   links?: [DeviceLink | null, DeviceLink | null];
+  /** Emoticon mandate, per posto: fanno parte dello stato, così arrivano anche a chi si ricollega. */
+  reacts?: [Reacts, Reacts];
   timer: Timer | null;
   touched: number;
 }
@@ -205,14 +208,31 @@ export class Room extends DurableObject<Env> {
         d.timer = null;
         break;
       case 'react':
-        if (Number.isInteger(msg.i) && REACTIONS[msg.i]) {
-          for (const s of this.ctx.getWebSockets()) if (this.seatOf(s) === other(seat)) this.send(s, { t: 'react', i: msg.i });
+        if (!Number.isInteger(msg.i) || !REACTIONS[msg.i]) return;
+        if (!this.reactLeft(seat)) throw new RuleError(`Al massimo ${REACTIONS_PER_TURN} emoticon per turno`);
+        {
+          const turn = this.turnKey(), old = this.reacts()[seat];
+          this.reacts()[seat] = { turn, used: (old.turn === turn ? old.used : 0) + 1, n: old.n + 1, i: msg.i, at: Date.now() };
         }
-        return;
+        break;
       default:
         return;
     }
     await this.commit();
+  }
+
+  private reacts(): [Reacts, Reacts] {
+    const none = (): Reacts => ({ turn: '', used: 0, n: 0, i: 0, at: 0 });
+    return (this.d!.reacts ??= [none(), none()]);
+  }
+  /** Identifica il turno in corso; cambia a ogni passaggio di mano e a fine mano. */
+  private turnKey(): string {
+    const m = this.d!.match;
+    return `${m.history.length}/${m.status}/${m.turns ?? 0}`;
+  }
+  private reactLeft(seat: Seat): number {
+    const r = this.reacts()[seat];
+    return REACTIONS_PER_TURN - (r.turn === this.turnKey() ? r.used : 0);
   }
 
   private startTimer(graceSecs = 0) {
@@ -243,8 +263,13 @@ export class Room extends DurableObject<Env> {
     const timer = d.timer && { stage: d.timer.stage, total: d.timer.total, left: Math.max(0, d.timer.deadline - Date.now()) };
     for (const w of socks) {
       const s = this.seatOf(w);
-      if (s !== null) this.send(w, { t: 'state', view: { ...viewFor(d.match, s), code: d.code, online, timer } });
+      if (s !== null) this.send(w, { t: 'state', view: { ...viewFor(d.match, s), code: d.code, online, timer, react: this.reactFor(s), reactLeft: this.reactLeft(s) } });
     }
+  }
+
+  private reactFor(seat: Seat) {
+    const r = this.reacts()[other(seat)];
+    return r.n ? { n: r.n, i: r.i, age: Date.now() - r.at } : null;
   }
 
   async alarm() {

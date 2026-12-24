@@ -61,13 +61,11 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
   const [net, setNet] = useState<NetStatus>('connecting');
   const [end, setEnd] = useState<'full' | 'gone' | 'badlink' | null>(null);
   const [error, setError] = useState<{ msg: string; n: number } | null>(null);
-  const [reaction, setReaction] = useState<{ i: number; n: number } | null>(null);
   const [epoch, setEpoch] = useState(0);
   const [device, setDevice] = useState<{ url: string | null; linked: number }>({ url: null, linked: 0 });
   const conn = useRef<Connection | null>(null);
   useEffect(() => {
     resetFly();
-    let clear = 0;
     const c = new Connection(code, link, (m) => {
       if (m.t === 'state') {
         snapshot();
@@ -79,10 +77,6 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
       } else if (m.t === 'err') {
         setError((e) => ({ msg: m.msg, n: (e?.n ?? 0) + 1 }));
         setEpoch((n) => n + 1);
-      } else if (m.t === 'react') {
-        setReaction((r) => ({ i: m.i, n: (r?.n ?? 0) + 1 }));
-        clearTimeout(clear);
-        clear = window.setTimeout(() => setReaction(null), 2600);
       } else if (m.t === 'link') {
         setDevice((d) => ({ ...d, url: `${location.origin}/p/${code}#dispositivo=${m.code}` }));
       } else if (m.t === 'linked') {
@@ -94,7 +88,7 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
       }
     }, setNet);
     conn.current = c;
-    return () => { clearTimeout(clear); c.close(); };
+    return () => c.close();
   }, [code]);
 
   // Schermo sempre acceso durante la partita.
@@ -116,7 +110,7 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
   if (end === 'gone') return <Notice title="Partita scaduta" text="Le partite restano aperte per due settimane dall’ultima mossa. Puoi crearne una nuova." onExit={home} />;
   if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
   if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;
-  return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} reaction={reaction} error={error} send={send} onExit={home}
+  return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} error={error} send={send} onExit={home}
     device={device} onDevice={() => { setDevice((d) => ({ ...d, url: null })); send({ t: 'link' }); }} />;
 }
 

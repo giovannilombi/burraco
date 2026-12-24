@@ -69,7 +69,9 @@ await C.goto(url); await C.waitForSelector('text=Tavolo al completo'); ok(true, 
 await C.context().close();
 
 // Gesti sulla mano
-const card = A.locator('.hand .card').nth(4), box = (await card.boundingBox())!;
+// La terza carta da sinistra: l'ordine nel DOM non è quello visibile.
+const third = await A.evaluate(() => [...document.querySelectorAll<HTMLElement>('.hand .card')].find((e) => e.style.zIndex === '2')!.dataset.c);
+const card = A.locator(`.hand [data-c="${third}"]`), box = (await card.boundingBox())!;
 const x = box.x + 10, y = box.y + 30;
 await A.mouse.move(x, y); await A.mouse.down(); await wait(550); await A.mouse.up();
 ok(await A.locator('.hand .card.marked').count() === 1, 'pressione lunga segna lo scarto');
@@ -106,7 +108,7 @@ while (hands < 2) {
   await cur().turn(); t++;
   const h = bots[0].view.hand!;
   const big = Math.max(...h.melds.map((m) => m.length));
-  if (bots[0].view.status === 'playing' && ((mid === 0 && t === 8) || (mid === 1 && big >= 6) || (mid === 2 && h.stock < 14) || (mid === 3 && h.mine.length > 18))) {
+  if (bots[0].view.status === 'playing' && ((mid === 0 && t === 8) || (mid === 1 && big >= 6) || (mid === 2 && h.stock < 14) || (mid === 3 && Math.max(...h.melds.map((m) => m.length)) >= 8))) {
     mid++; await wait(3000);
     await shot(A, `10-medio${mid}`); await shot(B, `11-medio${mid}-pc`);
     if (mid === 2) {

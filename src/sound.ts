@@ -41,6 +41,7 @@ const SOUNDS = {
   turn: () => { tone(587, 0, 0.16); tone(880, 0.1, 0.24); },
   burraco: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.09, 0.35)),
   pozzetto: () => [440, 554, 659].forEach((f, i) => tone(f, i * 0.08, 0.25)),
+  react: () => { tone(660, 0, 0.12); tone(990, 0.09, 0.2); },
   tick: () => tone(980, 0, 0.05, 0.07, 'square'),
   alarm: () => [0, 0.18, 0.36].forEach((t) => tone(700, t, 0.14, 0.14, 'square')),
   win: () => [523, 659, 784, 1047, 784, 1047].forEach((f, i) => tone(f, i * 0.13, 0.4)),

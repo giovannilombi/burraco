@@ -1,34 +1,15 @@
 import { memo } from 'preact/compat';
+import { useMemo } from 'preact/hooks';
 import { BONUS, grade, type Meld, type View } from '../shared/engine';
 import type { Card } from '../shared/cards';
+import { pack, type Placed } from './pack';
 import { CardBack, CardFace, Icon, useSize } from './ui';
-
-/** Altezza visibile di ogni carta di una colonna: gli estremi e la matta restano sempre leggibili. */
-function strips(m: Meld, H: number, w: number): { tops: number[]; total: number; crop: number } {
-  const n = m.cards.length, ch = w * 1.42, min = w * 0.38;
-  let last = ch, step = Math.min(w * 0.5, (H - ch) / (n - 1));
-  let each: number[] | null = null;
-  if (step < min) {
-    last = Math.max(w * 0.72, Math.min(ch, H - min * (n - 1)));
-    step = min;
-    if (min * (n - 1) + last > H + 1) {
-      const key = (i: number) => m.type === 'run' && (i === 0 || i === m.wild || i === m.wild - 1);
-      const idx = Array.from({ length: n - 1 }, (_, i) => i);
-      const keys = idx.filter(key).length;
-      const rest = Math.max(4, (H - last - keys * min) / Math.max(1, n - 1 - keys));
-      each = idx.map((i) => (key(i) ? min : Math.min(min, rest)));
-    }
-  }
-  const tops = [0];
-  for (let i = 0; i < n - 1; i++) tops.push(tops[i] + (each ? each[i] : step));
-  return { tops, total: tops[n - 1] + last, crop: last };
-}
 
 export const GRADE_LABEL = { puro: 'Puro', semipuro: 'Semipuro', sporco: 'Sporco' };
 
-const Column = memo(({ m, H, w, hot, laid, canTake, onTap }: { m: Meld; H: number; w: number; hot: boolean; laid: Set<Card>; canTake: boolean; onTap?: (c: Card | null) => void }) => {
+const Column = memo(({ p, w, hot, laid, canTake, onTap }: { p: Placed; w: number; hot: boolean; laid: Set<Card>; canTake: boolean; onTap?: (c: Card | null) => void }) => {
+  const { m, tops, total, crop } = p;
   const g = grade(m);
-  const { tops, total, crop } = strips(m, H, w);
   // Le strisce possono essere sottili: vale la carta nuova più vicina al dito, entro pochi pixel.
   const nearest = (e: MouseEvent) => {
     const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
@@ -41,7 +22,7 @@ const Column = memo(({ m, H, w, hot, laid, canTake, onTap }: { m: Meld; H: numbe
     return best;
   };
   return (
-    <div class={`meld ${hot ? 'hot' : ''} ${g ?? ''}`} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(nearest(e)); })}>
+    <div class={`meld ${hot ? 'hot' : ''} ${g ?? ''}`} data-m={m.id} style={{ left: p.left, top: p.top }} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(nearest(e)); })}>
       <div class="col" style={{ height: total }}>
         {m.cards.map((c, i) => (
           <CardFace key={c} c={c} cls={`h ${i === m.wild ? 'asw' : ''} ${laid.has(c) ? 'laid' : ''} ${i === m.cards.length - 1 && crop < w * 1.3 ? 'crop' : ''}`} {...(canTake && laid.has(c) ? { role: 'button', tabIndex: 0, title: 'Riprendi in mano', onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') onTap?.(c); } } : {})}
@@ -59,21 +40,17 @@ interface ZoneProps {
 }
 export function Zone({ melds, mine, hot, canMeld, hover, empty, laid, canTake = false, onMeld, onTable }: ZoneProps) {
   const [ref, { w: W, h }] = useSize<HTMLDivElement>();
-  const H = h - 34;
-  const n = melds.length + (canMeld ? 1 : 0);
-  const base = Math.max(30, Math.min(H * 0.36, 74));
-  const gap = innerWidth < innerHeight ? (n > 7 ? 5 : 7) : 12;
-  const w = Math.max(Math.min(31, base), Math.min(base, n ? (W - 16) / n - gap : base));
+  const P = useMemo(() => pack(melds, W, h, innerWidth >= innerHeight), [melds, W, h]);
   return (
     <div
-      class={`zone ${mine ? 'mine' : 'theirs'} ${hover === 'table' && canMeld ? 'over' : ''}`} ref={ref} style={{ '--w': w + 'px', gap }}
+      class={`zone ${mine ? 'mine' : 'theirs'} ${hover === 'table' && canMeld ? 'over' : ''}`} ref={ref} style={{ '--w': P.w + 'px' }}
       data-drop={mine ? 'table' : undefined} data-zone={mine ? 'mine' : 'theirs'} onClick={onTable}
     >
-      {!n && <p class="hint">{empty}</p>}
-      {W > 0 && melds.map((m) => (
-        <Column key={m.id} m={m} laid={laid} canTake={canTake} H={H} w={w} hot={hot.has(m.id) || hover === `meld:${m.id}`} onTap={mine && onMeld ? (c) => onMeld(m.id, c) : undefined} />
+      {!melds.length && !canMeld && <p class="hint">{empty}</p>}
+      {W > 0 && P.placed.map((p) => (
+        <Column key={p.m.id} p={p} laid={laid} canTake={canTake} w={P.w} hot={hot.has(p.m.id) || hover === `meld:${p.m.id}`} onTap={mine && onMeld ? (c) => onMeld(p.m.id, c) : undefined} />
       ))}
-      {canMeld && <button class="ghost" onClick={(e) => { e.stopPropagation(); onTable?.(); }}>Cala qui</button>}
+      {canMeld && P.ghost && <button class="ghost" style={P.ghost} onClick={(e) => { e.stopPropagation(); onTable?.(); }}>Cala qui</button>}
     </div>
   );
 }

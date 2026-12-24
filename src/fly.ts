@@ -3,6 +3,8 @@ import type { GameEvent, Seat } from '../shared/engine';
 /** Fa volare le carte tra mano, tavolo e monte clonandole in un livello sopra tutto. */
 interface Spot { r: DOMRect; zone: string; el: HTMLElement }
 let prev: Map<string, Spot> | null = null;
+let prevMelds = new Map<string, DOMRect>();
+const meldSpots = () => new Map([...document.querySelectorAll<HTMLElement>('.game [data-m]')].map((el) => [`${el.closest<HTMLElement>('[data-zone]')?.dataset.zone}${el.dataset.m}`, { el, r: el.getBoundingClientRect() }]));
 
 function scan() {
   const m = new Map<string, Spot>();
@@ -12,7 +14,10 @@ function scan() {
   }
   return m;
 }
-export const snapshot = () => { prev = scan(); };
+export const snapshot = () => {
+  prev = scan();
+  prevMelds = new Map([...meldSpots()].map(([k, v]) => [k, v.r]));
+};
 export const resetFly = () => { prev = null; };
 
 export function fly(ev: GameEvent, you: Seat) {
@@ -49,6 +54,13 @@ export function fly(ev: GameEvent, you: Seat) {
     if (!from || !from.width || !now.r.width) continue;
     go(now.el, from, now.r, deal ? i * 45 : Math.min(i * 25, 250));
     i++;
+  }
+  // Le combinazioni riordinate per fare spazio scivolano al nuovo posto (dopo aver misurato le carte).
+  if (!deal) for (const [k, { el, r }] of meldSpots()) {
+    const o = prevMelds.get(k);
+    if (!o || !r.width || (Math.abs(o.left - r.left) < 1 && Math.abs(o.top - r.top) < 1 && Math.abs(o.width - r.width) < 1)) continue;
+    el.style.transformOrigin = '0 0';
+    el.animate([{ transform: `translate(${o.left - r.left}px,${o.top - r.top}px) scale(${o.width / r.width})` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.75,.25,1)' });
   }
   if (ev.type === 'back' && ev.seat !== you) {
     const b = at('.bar.opp .count');

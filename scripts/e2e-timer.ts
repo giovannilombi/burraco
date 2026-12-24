@@ -81,7 +81,8 @@ await A.evaluate(() => document.querySelectorAll('.hand .sel').length).then((n) 
 await bots[0].move({ t: 'meld', cards: tri! }); await wait(400);
 const n1 = bots[0].view.hand!.mine.length;
 await A.waitForSelector('.sheet.alert', { timeout: 70000 }); await shot(A, '33-tempo'); await wait(400);
-await A.getByRole('button', { name: 'OK' }).click(); await wait(400);
+await A.getByRole('button', { name: 'OK' }).click();
+for (let i = 0; i < 100 && bots[0].view.timer?.stage !== 'extra'; i++) await wait(50);
 ok(bots[0].view.timer!.stage === 'extra' && bots[0].view.timer!.left > 13000, 'OK concede 15 secondi');
 await wait(15500); await synced();
 ok(cur() === bots[1] && bots[0].view.hand!.mine.length === n1 - 1, 'il sistema scarta alla fine dei secondi extra');
