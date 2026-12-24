@@ -23,7 +23,14 @@ const json = (v: unknown, status = 200) => Response.json(v, { status, headers: {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    if (!url.pathname.startsWith('/api/')) {
+      const res = await env.ASSETS.fetch(req);
+      // Durante un aggiornamento un file può non esserci ancora: mai rispondere con la home al suo posto.
+      if (url.pathname.startsWith('/assets/') && res.headers.get('content-type')?.startsWith('text/html')) {
+        return new Response('Non trovato', { status: 404, headers: { 'cache-control': 'no-store' } });
+      }
+      return res;
+    }
     const origin = req.headers.get('origin');
     if (origin && origin !== url.origin) return json({ error: 'Origine non consentita' }, 403);
 

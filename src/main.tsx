@@ -121,4 +121,5 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
 }
 
 render(<App />, document.getElementById('app')!);
+try { sessionStorage.removeItem('burraco.boot'); } catch { /* memoria non disponibile */ }
 if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');

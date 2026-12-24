@@ -1,16 +1,11 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useMemo, useState } from 'preact/hooks';
+import { renderSVG } from 'uqr';
 import { LINK_MINUTES } from '../shared/protocol';
 import { Icon } from './ui';
 
 export function DeviceLink({ url, lost }: { url: string | null; lost: boolean }) {
-  const [qr, setQr] = useState('');
+  const qr = useMemo(() => (url ? renderSVG(url, { border: 0 }) : ''), [url]);
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    setQr('');
-    let off = false;
-    if (url) void import('uqr').then(({ renderSVG }) => { if (!off) setQr(renderSVG(url, { border: 0 })); }).catch(() => {});
-    return () => { off = true; };
-  }, [url]);
   if (!url) return <p>{lost ? 'Connessione assente. Riapri questa finestra quando torni online.' : 'Preparo il codice…'}</p>;
   const [, room, pin] = url.match(/\/p\/(\w+)#dispositivo=(\w+)$/)!;
   const copy = async () => {
