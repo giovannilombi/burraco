@@ -10,6 +10,7 @@ export class Connection {
   private retry = 0;
   private beat = 0;
   private lastPong = 0;
+  private watch = 0;
 
   constructor(private code: string, private link: string | undefined, private onMsg: (m: ServerMsg) => void, private onStatus: (s: NetStatus) => void) {
     this.open();
@@ -22,6 +23,9 @@ export class Connection {
     this.onStatus(this.tries ? 'lost' : 'connecting');
     const ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/api/rooms/${this.code}/ws`);
     this.ws = ws;
+    // Se non arriva la partita entro pochi secondi il collegamento è appeso: si ricomincia.
+    clearTimeout(this.watch);
+    this.watch = window.setTimeout(() => { if (ws === this.ws && !this.dead) this.reopen(); }, 6000);
     ws.onopen = () => {
       this.lastPong = Date.now();
       ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name, link: this.link }));
@@ -30,6 +34,7 @@ export class Connection {
       if (ws !== this.ws) return;
       this.lastPong = Date.now();
       if (e.data === 'pong') return;
+      clearTimeout(this.watch);
       const m: ServerMsg = JSON.parse(e.data);
       if (m.t === 'full' || m.t === 'gone' || m.t === 'badlink') this.close();
       else {
@@ -40,6 +45,7 @@ export class Connection {
     };
     ws.onclose = () => {
       if (ws !== this.ws || this.dead) return;
+      clearTimeout(this.watch);
       this.onStatus('lost');
       this.retry = window.setTimeout(() => this.open(), Math.min(500 * 2 ** this.tries++, 8000));
     };
@@ -75,6 +81,7 @@ export class Connection {
     this.dead = true;
     clearInterval(this.beat);
     clearTimeout(this.retry);
+    clearTimeout(this.watch);
     document.removeEventListener('visibilitychange', this.wake);
     removeEventListener('online', this.wake);
     this.ws?.close();
