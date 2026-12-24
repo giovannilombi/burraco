@@ -100,7 +100,10 @@ while (hands < 2) {
   if (bots[0].view.status === 'handover') {
     hands++; await wait(1700); await shot(A, `20-risultato${hands}`);
     if (hands === 1) await shot(B, '21-risultato-pc');
-    await A.getByText('Prossima mano').click(); await B.getByText('Prossima mano').click();
+    await A.getByRole('button', { name: 'Prossima mano' }).click();
+    await B.waitForSelector('text=Giovanni ti aspetta per la prossima mano'); await A.waitForSelector('text=Ora tocca a Anna confermare');
+    if (hands === 1) { ok(true, 'chi aspetta e chi è atteso lo vedono'); await wait(600); await shot(A, '60-pronto'); await shot(B, '61-atteso-pc'); }
+    await B.getByRole('button', { name: 'Prossima mano' }).click();
     while (bots[0].view.status === 'handover') await wait(20);
     await wait(1500); continue;
   }

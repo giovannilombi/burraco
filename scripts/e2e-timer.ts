@@ -75,7 +75,8 @@ ok(await A.locator('.zone.mine .laid').count() === 3 && await B.locator('.zone.t
 await shot(A, '34-calate'); await wait(2600);
 const before = bots[0].view.hand!.mine.length;
 const last = (await A.locator('.zone.mine .laid').first().boundingBox())!;
-await A.touchscreen.tap(last.x + 10, last.y + 6); await wait(120); await shot(B, '35-ripresa-pc'); await wait(700);
+await A.touchscreen.tap(last.x + 10, last.y + 6); await wait(120); await shot(B, '35-ripresa-pc'); for (let i = 0; i < 100 && bots[0].view.hand!.melds[0].length; i++) await wait(50);
+await wait(400);
 ok(bots[0].view.hand!.melds[0].length === 0 && bots[0].view.hand!.mine.length === before + 3, 'tocco: carte riprese in mano');
 await A.evaluate(() => document.querySelectorAll('.hand .sel').length).then((n) => ok(n === 0, 'nessuna selezione residua'));
 await bots[0].move({ t: 'meld', cards: tri! }); await wait(400);

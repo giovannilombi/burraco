@@ -221,6 +221,16 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
     const t = setTimeout(() => setPanel((p) => (p === 'react' ? null : p)), 1800);
     return () => clearTimeout(t);
   }, [view.reactLeft]);
+  // L'altro ha premuto "Prossima mano" (o "Rivincita") e sta aspettando.
+  const rivalWaits = !playing && view.ready[opp] && !view.ready[you];
+  useEffect(() => {
+    if (!rivalWaits) return;
+    sfx('turn');
+    buzz([40, 60, 40]);
+    document.title = `${rival} ti aspetta! Burraco`;
+    if (peek) say(`${rival} ti aspetta`);
+    return () => { document.title = 'Burraco'; };
+  }, [rivalWaits]);
   const setSorting = (s: Sort) => { setOrder(cards); setSort(s === sort ? 'libero' : s); };
 
   const seatBar = (s: Seat) => {
@@ -346,7 +356,7 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
         </Sheet>
       )}
       {!playing && settled && !peek && <Result view={view} send={send} onReact={react} onPeek={() => setPeek(true)} onExit={onExit} />}
-      {!playing && peek && <button class="btn main peek" onClick={() => setPeek(false)}>Vedi il risultato</button>}
+      {!playing && peek && <button class="btn main peek" onClick={() => setPeek(false)}>{rivalWaits ? `${rival} ti aspetta: vedi il risultato` : 'Vedi il risultato'}</button>}
     </div>
   );
 }
@@ -395,8 +405,18 @@ function Result({ view, send, onReact, onPeek, onExit }: { view: View; send: Pro
         <tfoot><tr><th>Totale</th><td>{view.scores[you]}</td><td>{view.scores[opp]}</td></tr></tfoot>
       </table>
       {!over && <p class="dim">{view.options.mode.type === 'hands' ? `Mano ${view.history.length} di ${view.options.mode.count}` : view.options.mode.type === 'points' ? `Si arriva a ${view.options.mode.target}` : ''}</p>}
+      <div class={`ready ${view.ready[opp] && !view.ready[you] ? 'call' : ''}`} role="status">
+        <p>{view.ready[opp] && !view.ready[you]
+          ? over ? `${rival} vuole la rivincita` : `${rival} ti aspetta per la prossima mano`
+          : view.ready[you]
+            ? view.online[opp] ? `Fatto. Ora tocca a ${rival} confermare` : `Fatto. ${rival} non è in linea: si riparte quando rientra e conferma`
+            : over ? 'La rivincita parte quando la volete entrambi' : 'Si riparte quando confermate entrambi'}</p>
+        <ul>{[you, opp].map((s) => (
+          <li key={s} class={view.ready[s] ? 'yes' : ''}><i aria-hidden="true">{view.ready[s] ? '✓' : ''}</i>{s === you ? 'Tu' : rival}<span class="sr">{view.ready[s] ? ': confermato' : ': in attesa'}</span></li>
+        ))}</ul>
+      </div>
       <button class="btn main" disabled={view.ready[you]} onClick={() => send({ t: over ? 'rematch' : 'next' })}>
-        {view.ready[you] ? `Aspetto ${rival}…` : over ? (view.ready[opp] ? `${rival} vuole la rivincita: accetta` : 'Rivincita') : 'Prossima mano'}
+        {view.ready[you] ? `Aspetto ${rival}…` : over ? (view.ready[opp] ? 'Accetta la rivincita' : 'Rivincita') : 'Prossima mano'}
       </button>
       <ReactionPicker left={view.reactLeft} onPick={onReact} />
       <div class="row">
