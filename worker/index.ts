@@ -14,6 +14,7 @@ function rng(n: number): number {
   do crypto.getRandomValues(b); while (b[0] >= lim);
   return b[0] % n;
 }
+const randomCode = (n: number) => Array.from({ length: n }, () => ALPHABET[rng(ALPHABET.length)]).join('');
 const cleanName = (x: unknown) =>
   typeof x === 'string' ? [...x.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 16).join('') : '';
 const validToken = (x: unknown): x is string => typeof x === 'string' && x.length >= 20 && x.length <= 64;
@@ -33,7 +34,7 @@ export default {
       const name = cleanName(b?.name);
       if (!options || !name || !validToken(b?.token)) return json({ error: 'Dati della partita non validi' }, 400);
       for (let i = 0; i < 5; i++) {
-        const code = Array.from({ length: 6 }, () => ALPHABET[rng(ALPHABET.length)]).join('');
+        const code = randomCode(6);
         if (await env.ROOMS.getByName(code).create(code, options, name, b.token)) return json({ code });
       }
       return json({ error: 'Riprova tra poco' }, 503);
@@ -48,7 +49,7 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 interface Timer { stage: 'turn' | 'alert' | 'extra'; deadline: number; total: number }
-interface DeviceLink { code: string; until: number }
+interface DeviceLink { code: string; until: number; misses: number }
 interface RoomData {
   code: string;
   match: Match;
@@ -123,6 +124,11 @@ export class Room extends DurableObject<Env> {
     if (seat === -1 && typeof msg.link === 'string') {
       seat = (d.links?.findIndex((l) => l && l.code === msg.link && l.until > Date.now()) ?? -1) as Seat | -1;
       if (seat === -1) {
+        // Il codice è breve: dopo cinque tentativi sbagliati non vale più.
+        if (d.links?.some(Boolean)) {
+          d.links = d.links.map((l) => (l && l.misses < 4 ? { ...l, misses: l.misses + 1 } : null)) as RoomData['links'];
+          await this.save();
+        }
         this.send(ws, { t: 'badlink' });
         return ws.close(4001, 'Link non valido');
       }
@@ -181,9 +187,9 @@ export class Room extends DurableObject<Env> {
         }
         break;
       case 'link': {
-        const code = crypto.randomUUID().replaceAll('-', '');
+        const code = randomCode(4);
         d.links ??= [null, null];
-        d.links[seat] = { code, until: Date.now() + LINK_MINUTES * 60_000 };
+        d.links[seat] = { code, until: Date.now() + LINK_MINUTES * 60_000, misses: 0 };
         await this.save();
         return this.send(ws, { t: 'link', code });
       }

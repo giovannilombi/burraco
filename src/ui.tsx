@@ -1,5 +1,5 @@
 import type { ComponentChildren, RefObject } from 'preact';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { cardName, isJolly, isWild, rank, RANKS, suit, type Card } from '../shared/cards';
 
 const SUITS = [
@@ -42,7 +42,7 @@ export function useSize<T extends HTMLElement>(): [RefObject<T | null>, { w: num
 
 export function Sheet({ title, onClose, children, cls = '' }: { title: string; onClose?: () => void; children: ComponentChildren; cls?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const d = ref.current!;
     d.showModal();
     return () => d.close();

@@ -30,7 +30,8 @@ export function Home({ go }: { go: (path: string) => void }) {
   const [target, setTarget] = useState('1500');
   const [hands, setHands] = useState(4);
   const [secs, setSecs] = useState<0 | 60 | 90>(0);
-  const [panel, setPanel] = useState<'new' | 'rules' | 'settings' | null>(null);
+  const [panel, setPanel] = useState<'new' | 'rules' | 'settings' | 'device' | null>(null);
+  const [deviceCode, setDeviceCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [games, setGames] = useState(savedGames);
@@ -80,10 +81,23 @@ export function Home({ go }: { go: (path: string) => void }) {
         </section>
       )}
       <nav class="links">
+        <button onClick={() => setPanel('device')}>Continua da un altro dispositivo</button>
         <button onClick={() => setPanel('rules')}>Regole</button>
         <button onClick={() => setPanel('settings')}>Impostazioni</button>
         {installEvent && <button onClick={() => installEvent.prompt()}>Installa l’app</button>}
       </nav>
+      {panel === 'device' && (
+        <Sheet title="Continua da un altro dispositivo" onClose={() => setPanel(null)}>
+          <form onSubmit={(e) => { e.preventDefault(); if (deviceCode.length === 10) go(`/p/${deviceCode.slice(0, 6)}#dispositivo=${deviceCode.slice(6)}`); }}>
+            <p>Sul dispositivo con cui stai giocando apri il menu della partita, scegli “Cambia dispositivo” e scrivi qui il codice.</p>
+            <label class="field code"><span>Codice</span>
+              <input value={deviceCode.length > 6 ? `${deviceCode.slice(0, 6)}-${deviceCode.slice(6)}` : deviceCode} placeholder="ABC234-EFGH" autocapitalize="characters" autocomplete="off" spellcheck={false} autofocus
+                onInput={(e) => { const v = e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10); setDeviceCode(v); e.currentTarget.value = v.length > 6 ? `${v.slice(0, 6)}-${v.slice(6)}` : v; }} />
+            </label>
+            <button class="btn main xl" disabled={deviceCode.length !== 10}>Riprendi la partita</button>
+          </form>
+        </Sheet>
+      )}
       {panel === 'rules' && <Sheet title="Regole" onClose={() => setPanel(null)}><Rules /></Sheet>}
       {panel === 'settings' && <Sheet title="Impostazioni" onClose={() => setPanel(null)}><SettingsForm /></Sheet>}
       {panel === 'new' && (

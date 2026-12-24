@@ -21,14 +21,14 @@ function App() {
     addEventListener('popstate', f);
     return () => removeEventListener('popstate', f);
   }, []);
-  const go = useCallback((p: string) => { history.pushState(null, '', p); setPath(p); scrollTo(0, 0); }, []);
+  const go = useCallback((p: string) => { history.pushState(null, '', p); setPath(location.pathname); scrollTo(0, 0); }, []);
   const code = path.match(/^\/p\/([a-z2-9]{6})\/?$/i)?.[1].toUpperCase();
   if (code) return <Room key={code} code={code} home={() => go('/')} />;
   return <Home go={go} />;
 }
 
 function Room({ code, home }: { code: string; home: () => void }) {
-  const [link] = useState(() => location.hash.match(/^#dispositivo=([0-9a-f]{32})$/)?.[1]);
+  const [link] = useState(() => location.hash.match(/^#dispositivo=([A-Z2-9]{4})$/)?.[1]);
   const [known, setKnown] = useState(() => !!link || savedGames().some((g) => g.code === code));
   useEffect(() => {
     // Link aperto in una scheda già su questa partita: cambia solo l'hash, quindi si ricarica.
@@ -89,7 +89,8 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
         setDevice((d) => ({ url: null, linked: d.linked + 1 }));
       } else {
         forgetGame(code);
-        setEnd(m.t);
+        // Con un codice scritto a mano, una partita inesistente è quasi sempre un errore di battitura.
+        setEnd(m.t === 'gone' && link ? 'badlink' : m.t);
       }
     }, setNet);
     conn.current = c;
@@ -111,7 +112,7 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
 
   const send = useCallback((m: ClientMsg) => conn.current?.send(m) ?? false, []);
   if (end === 'full') return <Full home={home} />;
-  if (end === 'badlink') return <Notice title="Link non più valido" text={`Il link per cambiare dispositivo dura ${LINK_MINUTES} minuti e funziona una volta sola. Creane uno nuovo dal menu della partita, sull’altro dispositivo.`} onExit={home} />;
+  if (end === 'badlink') return <Notice title="Codice non valido" text={`Controlla di averlo scritto bene. Dura ${LINK_MINUTES} minuti e funziona una volta sola: se è scaduto, creane uno nuovo dal menu della partita, sull’altro dispositivo.`} onExit={home} />;
   if (end === 'gone') return <Notice title="Partita scaduta" text="Le partite restano aperte per due settimane dall’ultima mossa. Puoi crearne una nuova." onExit={home} />;
   if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
   if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;

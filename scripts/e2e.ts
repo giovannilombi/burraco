@@ -98,7 +98,9 @@ while (hands < 2) {
   if (bots[0].view.status === 'handover') {
     hands++; await wait(1700); await shot(A, `20-risultato${hands}`);
     if (hands === 1) await shot(B, '21-risultato-pc');
-    await A.getByText('Prossima mano').click(); await B.getByText('Prossima mano').click(); await wait(1500); continue;
+    await A.getByText('Prossima mano').click(); await B.getByText('Prossima mano').click();
+    while (bots[0].view.status === 'handover') await wait(20);
+    await wait(1500); continue;
   }
   if (bots[0].view.status === 'over') break;
   await cur().turn(); t++;
@@ -122,7 +124,7 @@ await A.reload(); await A.waitForSelector('.hand .card'); ok(true, 'ricarica e r
 // Cambio dispositivo
 await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click();
 await A.waitForSelector('.qr svg'); await wait(300); await shot(A, '40-dispositivo');
-const link = (await A.locator('.sheet .link').getAttribute('data-url'))!;
+const link = (await A.locator('.sheet .code-big').getAttribute('data-url'))!;
 const D = await open(1280, 720, false, 1);
 await D.goto(link); await D.waitForSelector('.hand .card'); await wait(400);
 const handOf = (p: Page) => p.evaluate(() => [...document.querySelectorAll<HTMLElement>('.hand .card')].map((e) => e.dataset.c).sort().join());
@@ -130,9 +132,23 @@ ok(await handOf(D) === await handOf(A), 'secondo dispositivo: stessa mano'); ok(
 ok(await A.locator('.sheet').count() === 0, 'primo dispositivo avvisato');
 await D.reload(); await D.waitForSelector('.hand .card'); ok(true, 'secondo dispositivo rientra senza link');
 const E = await open(412, 915, true);
-await E.goto(link); await E.waitForSelector('text=Link non più valido'); ok(true, 'link usabile una volta sola');
+await E.goto(link); await E.waitForSelector('text=Codice non valido'); ok(true, 'link usabile una volta sola');
+// Dal telefono al Mac: codice scritto a mano nella home
+await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click(); await A.waitForSelector('.code-big');
+const typed = (await A.locator('.code-big').textContent())!;
+const M = await open(1440, 900, false, 1); await M.goto(BASE);
+await M.getByText('Continua da un altro dispositivo').click(); await M.getByLabel('Codice', { exact: true }).pressSequentially(typed.toLowerCase()); await wait(500); await shot(M, '41-codice-pc');
+await M.getByText('Riprendi la partita').click(); await M.waitForSelector('.hand .card'); await wait(400);
+ok(await handOf(M) === await handOf(A), 'codice breve: dal telefono al Mac');
+// Cinque tentativi sbagliati annullano il codice
+await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click(); await A.waitForSelector('.code-big');
+const right = (await A.locator('.code-big').textContent())!.split('-')[1];
+const attempt = (link: string) => new Promise<string>((res) => { const w = new WebSocket(`${BASE.replace('http', 'ws')}/api/rooms/${code}/ws`); w.onopen = () => w.send(JSON.stringify({ t: 'hello', token: crypto.randomUUID(), name: 'x', link })); w.onmessage = (e) => { res(JSON.parse(e.data).t); w.close(); }; });
+for (let i = 0; i < 5; i++) await attempt('0000');
+ok(await attempt(right) === 'badlink', 'cinque errori annullano il codice');
+await A.locator('.sheet .icon').click();
 const nB = await handOf(B); await A.getByRole('button', { name: 'Menu' }).click(); await A.getByText('Cambia dispositivo').click(); await A.waitForSelector('.qr svg');
-await B.goto((await A.locator('.sheet .link').getAttribute('data-url'))!); await B.waitForSelector('.hand .card'); await wait(300);
+await B.goto((await A.locator('.sheet .code-big').getAttribute('data-url'))!); await B.waitForSelector('.hand .card'); await wait(300);
 ok(await handOf(B) === nB, 'l’avversario che apre il link vede solo le proprie carte');
 console.log('turni', t, 'errori', errors);
 await b.close(); process.exit(errors.length ? 1 : 0);
