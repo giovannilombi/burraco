@@ -560,3 +560,9 @@ export class Room extends DurableObject<Env> {
     this.broadcast(ws);
   }
 }
+
+/** Vuota: i tavoli da tre e da quattro esistono già su Cloudflare, e senza questa classe il ripristino verrebbe rifiutato. I loro dati restano. */
+export class Table extends DurableObject<Env> {
+  async fetch() { return new Response('Non disponibile', { status: 404 }); }
+  async alarm() {}
+}
