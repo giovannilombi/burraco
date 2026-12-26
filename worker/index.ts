@@ -307,6 +307,8 @@ export class Room extends DurableObject<Env> {
       d.tokens[1] = msg.token;
       d.match.names[1] = name === d.match.names[0] ? `${name} 2` : name;
       startMatch(d.match, rng, rng(2) as Seat);
+      // L'inizio ha già il suo avviso: niente secondo "è al tavolo".
+      d.nudged = [Date.now(), Date.now()];
       this.startTimer(3);
     }
     const hidden = msg.hidden === true;
