@@ -122,27 +122,55 @@ export function useGames() {
   return { calls, rest: shown.filter((r) => !r.s?.wait), remove, answer, err };
 }
 
-/** Chi ti aspetta: in cima a tutto. */
 type Answer = (r: Row, action: 'withdraw' | 'decline') => void;
-export const Calls = ({ calls, answer, err, go }: { calls: Row[]; answer: Answer; err: string; go: (path: string) => void }) => (
-  <>
-    {err && <p class="error" role="alert">{err}</p>}
-    {calls.map((r) => {
-      const w = r.s!.wait!, when = ago(w.since);
-      return (
-        <section class="hot" key={r.code} role="status">
-          <h2>{r.rival} ti aspetta</h2>
-          <p>{WHY[w.kind][0]}{r.s!.yourTurn && ', tocca a te'}. {typeLabel(r.s!.options)}.</p>
-          <small>{w.kind === 'rematch' ? `Proposta ${when}` : cap(when)}</small>
-          <div class="row">
-            <button class="btn no" onClick={() => answer(r, 'decline')}>{WHY[w.kind][2]}</button>
-            <button class="btn yes" onClick={() => go(`/p/${r.code}`)}>{WHY[w.kind][1]}</button>
+/** Chi ti aspetta: in cima a tutto. Più richieste scorrono di lato: pallini sul telefono, frecce sul computer. */
+export function Calls({ calls, answer, err, go }: { calls: Row[]; answer: Answer; err: string; go: (path: string) => void }) {
+  const strip = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ i: 0, prev: false, next: false });
+  const step = () => { const c = strip.current!.children; return c.length > 1 ? (c[1] as HTMLElement).offsetLeft - (c[0] as HTMLElement).offsetLeft : 1; };
+  const read = () => {
+    const el = strip.current;
+    if (!el) return;
+    const v = { i: Math.round(el.scrollLeft / step()), prev: el.scrollLeft > 8, next: el.scrollLeft + el.clientWidth < el.scrollWidth - 8 };
+    setAt((o) => (o.i === v.i && o.prev === v.prev && o.next === v.next ? o : v));
+  };
+  useEffect(() => {
+    read();
+    addEventListener('resize', read);
+    return () => removeEventListener('resize', read);
+  }, [calls.length]);
+  const to = (i: number) => strip.current!.scrollTo({ left: i * step(), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  const n = calls.length;
+  return (
+    <>
+      {err && <p class="error" role="alert">{err}</p>}
+      <p class="sr" role="status">{n > 0 && `Ti aspetta: ${calls.map((r) => r.rival).join(', ')}`}</p>
+      {n > 0 && (
+        <section class={`calls ${n > 1 ? 'many' : ''}`} aria-label="Chi ti aspetta" style={{ '--two': Math.min(n, 2), '--three': Math.min(n, 3) }}>
+          <div class="strip" ref={strip} onScroll={read} tabIndex={n > 1 ? 0 : undefined}>
+            {calls.map((r) => {
+              const w = r.s!.wait!, when = ago(w.since);
+              return (
+                <article class="hot" key={r.code}>
+                  <h2>{r.rival} ti aspetta</h2>
+                  <p>{WHY[w.kind][0]}{r.s!.yourTurn && ', tocca a te'}. {typeLabel(r.s!.options)}.</p>
+                  <small>{w.kind === 'rematch' ? `Proposta ${when}` : cap(when)}</small>
+                  <div class="row">
+                    <button class="btn no" onClick={() => answer(r, 'decline')}>{WHY[w.kind][2]}</button>
+                    <button class="btn yes" onClick={() => go(`/p/${r.code}`)}>{WHY[w.kind][1]}</button>
+                  </div>
+                </article>
+              );
+            })}
           </div>
+          {n > 1 && <div class="dots">{calls.map((r, i) => <button key={r.code} aria-label={`Vai a ${r.rival}, ${i + 1} di ${n}`} aria-current={i === at.i} onClick={() => to(i)}><i /></button>)}</div>}
+          {at.prev && <button class="arrow prev" aria-label="Precedenti" onClick={() => to(at.i - 1)}><Icon n="back" /></button>}
+          {at.next && <button class="arrow next" aria-label="Successive" onClick={() => to(at.i + 1)}><Icon n="back" /></button>}
         </section>
-      );
-    })}
-  </>
-);
+      )}
+    </>
+  );
+}
 
 export function GameList({ rest, remove, answer, go, any }: { rest: Row[]; answer: Answer; remove: (r: Row) => void; go: (path: string) => void; any: boolean }) {
   if (!any) return null;
