@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { modeLabel, type Mode, type Options } from '../shared/engine';
 import type { RoomInfo } from '../shared/protocol';
-import { PushInvite } from './Notifiche';
+import { PushInvite, PushStatus } from './Notifiche';
 import { Calls, GameList, History, stamp, useGames } from './Partite';
 import { prefs, saveGame, setPrefs, token } from './prefs';
 import { Rules, SettingsForm } from './Settings';
@@ -47,7 +47,7 @@ export function Home({ go }: { go: (path: string) => void }) {
   const [deviceCode, setDeviceCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const { calls, rest, remove } = useGames();
+  const { calls, rest, remove, answer, err: answerErr } = useGames();
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
@@ -81,9 +81,9 @@ export function Home({ go }: { go: (path: string) => void }) {
       <Hero />
       <h1>Burraco</h1>
       <p class="lead">Uno contro uno, con chi vuoi tu.</p>
-      <Calls calls={calls} go={go} />
+      <Calls calls={calls} answer={answer} err={answerErr} go={go} />
       <button class={`btn xl ${calls.length ? '' : 'main'}`} onClick={() => setPanel('new')}>Crea una partita</button>
-      <GameList rest={rest} remove={remove} go={go} any={calls.length + rest.length > 0} />
+      <GameList rest={rest} answer={answer} remove={remove} go={go} any={calls.length + rest.length > 0} />
       <nav class="links">
         <button onClick={() => setPanel('device')}>Continua da un altro dispositivo</button>
         <button onClick={() => setPanel('history')}>Storico</button>
@@ -91,6 +91,7 @@ export function Home({ go }: { go: (path: string) => void }) {
         <button onClick={() => setPanel('settings')}>Impostazioni</button>
         {installEvent && <button onClick={() => installEvent.prompt()}>Installa l’app</button>}
       </nav>
+      <PushStatus />
       {panel === 'device' && (
         <Sheet title="Continua da un altro dispositivo" onClose={() => setPanel(null)}>
           <form onSubmit={(e) => { e.preventDefault(); if (deviceCode.length === 10) go(`/p/${deviceCode.slice(0, 6)}#dispositivo=${deviceCode.slice(6)}`); }}>
@@ -183,6 +184,7 @@ export function Lobby({ code, options, created, onExit }: { code: string; option
       <p class="waiting"><i />Aspetto l’avversario</p>
       <PushInvite text="Ti avviso quando l’avversario entra, anche ad app chiusa?" />
       <nav class="links"><button onClick={onExit}>Torna alla home</button></nav>
+      <PushStatus />
     </main>
   );
 }

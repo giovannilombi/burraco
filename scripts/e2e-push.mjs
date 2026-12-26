@@ -11,6 +11,12 @@ try {
   await A.getByText('Crea una partita').click(); await A.getByLabel('Il tuo nome').fill('Giovanni'); await A.getByRole('button', { name: /Libero/ }).click(); await A.getByText('Crea e invita').click(); await A.waitForSelector('.link');
   const url = A.url();
   await A.getByRole('button', { name: 'Attiva' }).click(); await A.getByText('Notifiche attive').waitFor({ timeout: 30000 }); console.log('ok iscrizione reale:', await A.evaluate(() => new URL(JSON.parse(localStorage['burraco.push']).endpoint).hostname));
+  if (await A.locator('.invite').count()) throw new Error('FALLITO: il riquadro resta dopo l’attivazione');
+  if (process.argv[3]) await A.screenshot({ path: `${process.argv[3]}/80-attive.png` });
+  await A.getByRole('button', { name: 'Modifica' }).click(); if (process.argv[3]) { await A.waitForTimeout(400); await A.screenshot({ path: `${process.argv[3]}/81-modifica.png` }); }
+  await A.getByRole('button', { name: 'Disattiva le notifiche' }).click(); await A.locator('.push-status').waitFor({ state: 'detached' });
+  if (await A.evaluate(async () => localStorage['burraco.push'] !== 'null' || !!(await (await navigator.serviceWorker.ready).pushManager.getSubscription()))) throw new Error('FALLITO: iscrizione ancora presente');
+  console.log('ok revocate dal popup'); await A.evaluate(() => localStorage.removeItem('burraco.noPush')); await A.reload(); await A.getByRole('button', { name: 'Attiva' }).click(); await A.getByText('Notifiche attive').waitFor();
   await A.goto(`${U}/manifest.webmanifest`); // l'app non è più davanti
   const B = await (await b.newContext()).newPage(); await B.goto(url); await B.getByLabel('Il tuo nome').fill('Anna'); await B.getByText('Entra e gioca').click(); await B.waitForSelector('.hand .card');
   const P = await c.newPage(); await P.goto(U);

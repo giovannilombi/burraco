@@ -67,6 +67,12 @@ export default {
       await Promise.all(codes.map((c) => env.ROOMS.getByName(c).setPush(b.token, sub)));
       return json({ ok: true });
     }
+    if (url.pathname === '/api/answer' && req.method === 'POST') {
+      if (Number(req.headers.get('content-length') ?? 0) > 1000) return json({ error: 'Richiesta troppo grande' }, 413);
+      const b = (await req.json().catch(() => null)) as any;
+      if (!validToken(b?.token) || typeof b.code !== 'string' || !CODE.test(b.code) || (b.action !== 'withdraw' && b.action !== 'decline')) return json({ error: 'Richiesta non valida' }, 400);
+      return (await env.ROOMS.getByName(b.code).answer(b.token, b.action)) ? json({ ok: true }) : json({ error: 'Partita non trovata' }, 404);
+    }
     const m = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(\/ws)?$/);
     if (!m) return json({ error: 'Non trovato' }, 404);
     const room = env.ROOMS.getByName(m[1]);
@@ -102,6 +108,8 @@ interface RoomData {
   ask?: { by: Seat } | null;
   /** Quando ciascuno ha dato l'ultima conferma (rivincita, prossima mano, ripresa). */
   since?: [number, number];
+  /** Richieste rifiutate dall'altro, per posto: si azzerano rifacendole. */
+  refused?: [boolean, boolean];
   /** Partite concluse a questo tavolo, dalla più vecchia. */
   past?: Past[];
   logged?: boolean;
@@ -171,13 +179,33 @@ export class Room extends DurableObject<Env> {
     return {
       code: d.code, rival: m.names[opp], options: m.options, status: m.status, paused: !!d.pause,
       yourTurn: m.status === 'playing' && !d.pause && m.hand?.turn === you,
-      youReady: asks && ready[you],
+      youReady: asks && ready[you], refused: asks && !ready[you] && !!d.refused?.[you],
       wait: asks && ready[opp] && !ready[you]
         ? { kind: d.pause ? 'resume' : m.status === 'over' ? 'rematch' : 'next', since: d.since?.[opp] || d.touched }
         : m.status === 'playing' && here !== null && (!d.pause || ready[you]) ? { kind: 'here', since: here } : null,
       at: d.touched, created: d.created ?? d.touched,
       past: (d.past ?? []).map((p) => ({ at: p.at, mine: p.scores[you], theirs: p.scores[opp], won: p.winner === 'draw' || p.winner === null ? null : p.winner === you, resigned: p.resigned })),
     };
+  }
+  /** Risposta data dalla home, senza aprire la partita. */
+  async answer(token: string, action: 'withdraw' | 'decline'): Promise<boolean> {
+    const d = this.d, seat = d && this.seatFor(d, token);
+    if (!d || seat === null) return false;
+    if (this.drop(seat, action)) await this.commit();
+    return true;
+  }
+  /** Ritira la propria richiesta o rifiuta quella dell'altro. */
+  private drop(seat: Seat, action: 'withdraw' | 'decline'): boolean {
+    const d = this.d!, m = d.match, opp = other(seat);
+    const ready = d.pause ? d.pause.ready : m.status === 'handover' || m.status === 'over' ? m.ready : null;
+    const who = action === 'withdraw' ? seat : opp;
+    if (!ready?.[who]) return false;
+    ready[who] = false;
+    if (action === 'decline') {
+      (d.refused ??= [false, false])[opp] = true;
+      this.notify(opp, m.status === 'over' ? 'Niente rivincita, per ora' : 'Non ora', `${m.names[seat]} ha rifiutato. Puoi riprovare quando vuoi.`);
+    }
+    return true;
   }
   async setPush(token: string, sub: PushSub | null) {
     const d = this.d;
@@ -247,6 +275,7 @@ export class Room extends DurableObject<Env> {
     d.pause = { by, ready: [false, false], timer: t && { stage: t.stage, total: t.total, left: Math.max(1000, t.deadline - Date.now()) } };
     d.ask = null;
     d.timer = null;
+    d.refused = [false, false];
   }
   /** Si riparte solo con entrambi pronti e davanti al tavolo, dai secondi che restavano. */
   private tryResume() {
@@ -386,6 +415,10 @@ export class Room extends DurableObject<Env> {
         this.tryResume();
         if (d.pause) this.notify(other(seat), `${m.names[seat]} ti aspetta`, 'Vuole riprendere la partita in pausa.');
         break;
+      case 'withdraw':
+      case 'decline':
+        if (!this.drop(seat, msg.t)) return;
+        break;
       case 'link': {
         const code = randomCode(4);
         d.links ??= [null, null];
@@ -415,6 +448,7 @@ export class Room extends DurableObject<Env> {
   private confirm(ready: [boolean, boolean], seat: Seat) {
     ready[seat] = true;
     (this.d!.since ??= [0, 0])[seat] = Date.now();
+    this.d!.refused = [false, false];
   }
 
   private reacts(): [Reacts, Reacts] {
@@ -469,7 +503,7 @@ export class Room extends DurableObject<Env> {
         ...base, ...(p && { hand: null, ev: null }),
         code: d.code, online, timer, react: this.reactFor(s), reactLeft: this.reactLeft(s),
         paused: p ? { by: p.by, ready: p.ready, here: this.hereSince(other(s)) !== null } : null,
-        ask: d.ask ?? null, freePause: !d.pauses?.[s], created: d.created ?? d.touched,
+        ask: d.ask ?? null, freePause: !d.pauses?.[s], refused: !!d.refused?.[s], created: d.created ?? d.touched,
       } });
     }
   }

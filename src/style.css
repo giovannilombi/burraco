@@ -268,7 +268,9 @@ legend, .field span { font-weight: 700; padding: 0; margin-bottom: 8px; display:
 .saved span { color: var(--dim); font-size: 15px; } .saved em { font-style: normal; color: var(--ink); } .saved em.you { color: var(--accent); font-weight: 700; }
 .hot { background: var(--gold); color: #201800; border-radius: 16px; padding: 16px; display: grid; gap: 6px; animation: nudge 0.5s ease-out; }
 .hot h2 { font-size: 36px; } .hot small { font-size: 14px; opacity: 0.8; }
-.hot .btn { background: #201800; color: var(--gold); margin-top: 6px; }
+.hot .row { margin-top: 6px; } .hot .btn { min-height: 52px; padding-inline: 10px; } .hot .yes { background: #201800; color: var(--gold); flex: 1.7 !important; } .hot .no { background: #20180020; }
+.undo { min-height: 44px; padding: 0 10px; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--dim); }
+.push-status { color: var(--dim); font-size: 15px; } .push-status > button { min-height: 44px; padding: 0 6px; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
 .invite { display: flex; align-items: center; gap: 8px; background: var(--field); border-radius: 12px; padding: 10px 6px 10px 14px; margin-top: 8px; }
 .invite p { flex: 1; font-size: 15px; line-height: 1.3; } .home .invite .btn { width: auto; min-height: 44px; }
 .past { list-style: none; padding: 0; }

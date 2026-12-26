@@ -1,17 +1,29 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { load, store } from './prefs';
 import { disablePush, enablePush, pushState } from './push';
-import { Icon, Toggle } from './ui';
+import { Icon, Sheet, Toggle } from './ui';
 
+// Stato condiviso: attivandole dall'invito, si aggiorna anche la riga in fondo alla pagina.
+const subs = new Set<() => void>();
 function usePush() {
   const [state, setState] = useState(pushState);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  useEffect(() => {
+    const f = () => setState(pushState());
+    subs.add(f);
+    return () => void subs.delete(f);
+  }, []);
   const run = async (on: boolean) => {
     setBusy(true);
     setErr('');
-    try { setState(await (on ? enablePush() : disablePush())); } catch { setErr('Non sono riuscito a cambiare le notifiche. Controlla la connessione e riprova.'); }
+    try {
+      await (on ? enablePush() : disablePush());
+      // Chi le spegne non vuole ritrovarsi l'invito: restano nelle impostazioni.
+      if (!on) store('noPush', true);
+    } catch { setErr('Non sono riuscito a cambiare le notifiche. Controlla la connessione e riprova.'); }
     setBusy(false);
+    subs.forEach((f) => f());
   };
   return { state, busy, err, run };
 }
@@ -33,17 +45,36 @@ export function PushSetting() {
   );
 }
 
-/** Invito ad attivarle, dove servono davvero. Una volta chiuso non torna. */
+/** Invito ad attivarle, dove servono davvero. Sparisce appena sono attive o se lo si chiude. */
 export function PushInvite({ text }: { text: string }) {
   const { state, busy, err, run } = usePush();
   const [asked] = useState(state === 'off');
   const [hidden, setHidden] = useState(() => load('noPush', false));
-  if (!asked || hidden) return null;
+  if (!asked || hidden || state === 'on') return null;
   return (
     <div class="invite" role="status">
-      <p>{err || (state === 'on' ? 'Notifiche attive su questo dispositivo.' : state === 'denied' ? HELP.denied : text)}</p>
+      <p>{err || (state === 'denied' ? HELP.denied : text)}</p>
       {state === 'off' && <button class="btn" disabled={busy} onClick={() => run(true)}>{busy ? 'Attivo…' : 'Attiva'}</button>}
-      {state === 'off' && <button class="icon" aria-label="Non ora" onClick={() => { store('noPush', true); setHidden(true); }}><Icon n="close" /></button>}
+      {state === 'off' && <button class="icon" aria-label="Chiudi l’invito alle notifiche" onClick={() => { store('noPush', true); setHidden(true); }}><Icon n="close" /></button>}
+    </div>
+  );
+}
+
+/** In fondo alla pagina, quando sono attive. */
+export function PushStatus() {
+  const { state, busy, err, run } = usePush();
+  const [open, setOpen] = useState(false);
+  if (state !== 'on') return null;
+  return (
+    <div class="push-status">Notifiche attive <button onClick={() => setOpen(true)}>Modifica</button>
+      {open && (
+        <Sheet title="Notifiche attive" onClose={() => setOpen(false)}>
+          <p>Questo dispositivo ti avvisa quando tocca a te, quando qualcuno ti aspetta e quando chiede una pausa o la rivincita.</p>
+          {err && <p class="error" role="alert">{err}</p>}
+          <button class="btn danger" disabled={busy} onClick={() => run(false)}>{busy ? 'Disattivo…' : 'Disattiva le notifiche'}</button>
+          <p class="dim">Puoi riattivarle dalle impostazioni.</p>
+        </Sheet>
+      )}
     </div>
   );
 }

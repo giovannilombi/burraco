@@ -59,8 +59,14 @@ await menu(A, 'Abbandona la partita'); await A.getByRole('button', { name: 'Abba
 await A.getByRole('button', { name: 'Rivincita' }).click(); await push(/rivincita/, 'rivincita'); await A.getByRole('button', { name: 'Torna alla home' }).click();
 await A.getByText('Rivincita proposta').waitFor(); ok(true, 'chi l’ha proposta lo vede nel suo elenco');
 await B.goto(U); await B.getByText('Vuole la rivincita').waitFor(); ok(/Proposta (adesso|un minuto fa)/.test(await B.locator('.hot small').innerText()), 'rivincita in cima, con il tempo trascorso'); await shot(B, '68-rivincita');
-await B.getByRole('button', { name: 'Storico' }).click(); await B.getByText('Vinta con Giovanni').waitFor(); await shot(B, '69-storico'); ok(true, 'storico'); await B.getByRole('button', { name: 'Chiudi' }).click();
+await B.getByRole('button', { name: 'Storico' }).click(); await B.getByText('Vinta con Giovanni').waitFor(); await shot(B, '69-storico'); ok(true, 'storico'); await B.getByRole('button', { name: 'Chiudi', exact: true }).click();
+await A.getByRole('button', { name: 'Annulla', exact: true }).click(); await B.locator('.hot').waitFor({ state: 'detached', timeout: 12000 }); ok(true, 'proposta annullata dalla home: sparisce all’altro');
+await A.getByText('Con Anna').click(); await A.getByRole('button', { name: 'Rivincita' }).click(); await A.getByRole('button', { name: 'Annulla la proposta' }).click(); await A.getByRole('button', { name: 'Rivincita' }).click();
+await B.getByText('Vuole la rivincita').waitFor({ timeout: 12000 }); await B.getByRole('button', { name: 'Rifiuta' }).click(); await B.locator('.hot').waitFor({ state: 'detached' }); await A.getByText('Anna per ora non vuole la rivincita').waitFor(); await shot(A, '68b-rifiutata'); await shot(B, '68c-dopo'); ok(true, 'rifiutata dalla home: l’altro lo sa e può riproporla');
+await A.getByRole('button', { name: 'Rivincita' }).click(); await A.getByRole('button', { name: 'Torna alla home' }).click(); await B.getByText('Vuole la rivincita').waitFor({ timeout: 12000 });
 await B.getByRole('button', { name: 'Accetta e gioca' }).click(); await B.getByRole('button', { name: 'Accetta la rivincita' }).click(); await B.waitForSelector('.hand .card'); ok(B.url() === room, 'si gioca di nuovo allo stesso tavolo');
 await A.getByText('Anna ti aspetta').waitFor({ timeout: 12000 }); ok(true, 'la home si aggiorna da sola');
 await menu(B, 'Metti in pausa'); await B.waitForSelector('.pause'); ok(true, 'nella nuova partita la prima pausa è di nuovo libera');
+await A.getByRole('button', { name: 'Nascondi' }).click(); await A.locator('.hot').waitFor({ state: 'detached' }); ok(true, '“è al tavolo” si può nascondere');
+await B.getByRole('button', { name: 'Riprendi' }).click(); await A.getByRole('button', { name: 'Non ora' }).click({ timeout: 12000 }); await B.getByText('Giovanni per ora non può').waitFor(); ok(true, 'ripresa rimandata');
 await b.close(); srv.close();

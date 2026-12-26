@@ -415,11 +415,13 @@ export interface View {
   ask: null | { by: Seat };
   /** La tua prossima pausa parte subito, senza chiedere. */
   freePause: boolean;
+  /** L'altro ha rifiutato la tua ultima richiesta: puoi rifarla. */
+  refused: boolean;
   /** Quando è stata creata la partita: serve a riconoscere l'invito. */
   created: number;
 }
 /** Campi aggiunti dal server, che non dipendono dalle regole. */
-export type Extras = 'code' | 'online' | 'timer' | 'react' | 'reactLeft' | 'paused' | 'ask' | 'freePause' | 'created';
+export type Extras = 'code' | 'online' | 'timer' | 'react' | 'reactLeft' | 'paused' | 'ask' | 'freePause' | 'refused' | 'created';
 export function viewFor(m: Match, you: Seat): Omit<View, Extras> {
   const h = m.hand;
   const { options, names, status, scores, history, ready, winner, resigned } = m;

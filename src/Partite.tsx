@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { modeLabel, type Options } from '../shared/engine';
 import type { RoomStatus } from '../shared/protocol';
-import { addHistory, forgetGame, pastGames, savedGames, saveGame, token, type SavedGame } from './prefs';
+import { addHistory, forgetGame, load, pastGames, savedGames, saveGame, store, token, type SavedGame } from './prefs';
 import { PushInvite } from './Notifiche';
 import { buzz, sfx } from './sound';
 import { Icon, Sheet } from './ui';
@@ -24,8 +24,8 @@ export function ago(t: number, now = Date.now()) {
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 const WHY = {
-  rematch: ['Vuole la rivincita', 'Accetta e gioca'], next: ['Vuole giocare la prossima mano', 'Entra e gioca'],
-  resume: ['Vuole riprendere la partita in pausa', 'Entra e riprendi'], here: ['È al tavolo adesso', 'Entra e gioca'],
+  rematch: ['Vuole la rivincita', 'Accetta e gioca', 'Rifiuta'], next: ['Vuole giocare la prossima mano', 'Entra e gioca', 'Non ora'],
+  resume: ['Vuole riprendere la partita in pausa', 'Entra e riprendi', 'Non ora'], here: ['È al tavolo adesso', 'Entra e gioca', 'Nascondi'],
 } as const;
 
 type Row = SavedGame & { s?: RoomStatus };
@@ -44,7 +44,7 @@ const group = (g: SavedGame) => `${g.rival?.toLowerCase()}|${g.mode}|${g.secs ??
 function useStatuses() {
   const [rows, setRows] = useState<Row[]>(savedGames);
   const [, tick] = useState(0);
-  const load = useRef(async () => {
+  const fetchAll = useRef(async () => {
     const games = savedGames();
     if (!games.length || document.hidden) return;
     const r = await fetch('/api/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, codes: games.map((g) => g.code) }) });
@@ -65,13 +65,13 @@ function useStatuses() {
     setRows(savedGames().map((g) => ({ ...g, s: all[g.code] ?? undefined })));
   });
   useEffect(() => {
-    const go = () => { tick((x) => x + 1); load.current().catch(() => { /* senza rete resta l'elenco salvato */ }); };
+    const go = () => { tick((x) => x + 1); fetchAll.current().catch(() => { /* senza rete resta l'elenco salvato */ }); };
     go();
     const i = setInterval(go, 8000);
     document.addEventListener('visibilitychange', go);
     return () => { clearInterval(i); document.removeEventListener('visibilitychange', go); };
   }, []);
-  return [rows, () => setRows(savedGames().map((g) => rows.find((r) => r.code === g.code) ?? g))] as const;
+  return [rows, () => setRows(savedGames().map((g) => rows.find((r) => r.code === g.code) ?? g)), () => fetchAll.current()] as const;
 }
 
 function state(r: Row): string {
@@ -79,6 +79,7 @@ function state(r: Row): string {
   if (!r.rival) return s ? `Invito creato ${stamp(s.created)}` : 'Invito non ancora accettato';
   if (!s) return '';
   if (s.youReady) return s.status === 'over' ? 'Rivincita proposta' : `Aspetti ${r.rival}`;
+  if (s.refused) return s.status === 'over' ? 'Rivincita rifiutata' : `Per ora ${r.rival} non può`;
   if (s.paused) return 'In pausa';
   if (s.status === 'playing') return s.yourTurn ? 'Tocca a te' : `Tocca a ${r.rival}`;
   if (s.status === 'handover') return 'Prossima mano';
@@ -87,7 +88,23 @@ function state(r: Row): string {
 }
 
 export function useGames() {
-  const [rows, refresh] = useStatuses();
+  const [all, refresh, reload] = useStatuses();
+  const [err, setErr] = useState('');
+  // "È al tavolo" non è una richiesta: si nasconde solo qui, per mezz'ora.
+  const hidden = load<Record<string, number>>('hidden', {});
+  const rows = all.map((r) => (r.s?.wait?.kind === 'here' && hidden[r.code] > Date.now() ? { ...r, s: { ...r.s, wait: null } } : r));
+  const answer = async (r: Row, action: 'withdraw' | 'decline') => {
+    setErr('');
+    if (action === 'decline' && r.s?.wait?.kind === 'here') {
+      store('hidden', { ...Object.fromEntries(Object.entries(hidden).filter(([, t]) => t > Date.now())), [r.code]: Date.now() + 30 * 60_000 });
+      return refresh();
+    }
+    try {
+      const res = await fetch('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, code: r.code, action }) });
+      if (!res.ok) throw new Error();
+      await reload();
+    } catch { setErr('Risposta non inviata. Controlla la connessione e riprova.'); }
+  };
   const shown = pick(rows), calls = shown.filter((r) => r.s?.wait).sort((a, b) => b.s!.wait!.since - a.s!.wait!.since);
   const key = calls.map((r) => `${r.code}${r.s!.wait!.kind}`).join();
   const old = useRef('');
@@ -102,12 +119,14 @@ export function useGames() {
     for (const x of savedGames()) if (x.code === r.code || (r.rival && group(x) === group(r))) forgetGame(x.code);
     refresh();
   };
-  return { calls, rest: shown.filter((r) => !r.s?.wait), remove };
+  return { calls, rest: shown.filter((r) => !r.s?.wait), remove, answer, err };
 }
 
 /** Chi ti aspetta: in cima a tutto. */
-export const Calls = ({ calls, go }: { calls: Row[]; go: (path: string) => void }) => (
+type Answer = (r: Row, action: 'withdraw' | 'decline') => void;
+export const Calls = ({ calls, answer, err, go }: { calls: Row[]; answer: Answer; err: string; go: (path: string) => void }) => (
   <>
+    {err && <p class="error" role="alert">{err}</p>}
     {calls.map((r) => {
       const w = r.s!.wait!, when = ago(w.since);
       return (
@@ -115,14 +134,17 @@ export const Calls = ({ calls, go }: { calls: Row[]; go: (path: string) => void 
           <h2>{r.rival} ti aspetta</h2>
           <p>{WHY[w.kind][0]}{r.s!.yourTurn && ', tocca a te'}. {typeLabel(r.s!.options)}.</p>
           <small>{w.kind === 'rematch' ? `Proposta ${when}` : cap(when)}</small>
-          <button class="btn xl" onClick={() => go(`/p/${r.code}`)}>{WHY[w.kind][1]}</button>
+          <div class="row">
+            <button class="btn no" onClick={() => answer(r, 'decline')}>{WHY[w.kind][2]}</button>
+            <button class="btn yes" onClick={() => go(`/p/${r.code}`)}>{WHY[w.kind][1]}</button>
+          </div>
         </section>
       );
     })}
   </>
 );
 
-export function GameList({ rest, remove, go, any }: { rest: Row[]; remove: (r: Row) => void; go: (path: string) => void; any: boolean }) {
+export function GameList({ rest, remove, answer, go, any }: { rest: Row[]; answer: Answer; remove: (r: Row) => void; go: (path: string) => void; any: boolean }) {
   if (!any) return null;
   return (
     <section class="resume">
@@ -131,6 +153,7 @@ export function GameList({ rest, remove, go, any }: { rest: Row[]; remove: (r: R
         <div class="saved" key={r.code}>
           <button onClick={() => go(`/p/${r.code}`)}><b>{r.rival ? `Con ${r.rival}` : 'In attesa di un avversario'}</b>
             <span>{state(r) && <em class={r.s?.yourTurn ? 'you' : ''}>{state(r)}. </em>}{kind(r.mode, r.secs)}</span></button>
+          {r.s?.youReady && <button class="undo" onClick={() => answer(r, 'withdraw')}>Annulla</button>}
           <button class="icon" aria-label={`Togli dall’elenco la partita ${r.rival ? `con ${r.rival}` : 'in attesa'}`} onClick={() => remove(r)}><Icon n="close" /></button>
         </div>
       ))}

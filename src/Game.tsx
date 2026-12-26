@@ -445,11 +445,14 @@ function Result({ view, send, onReact, onPeek, onExit }: { view: View; send: Pro
           ? over ? `${rival} vuole la rivincita` : `${rival} ti aspetta per la prossima mano`
           : view.ready[you]
             ? view.online[opp] ? `Fatto. Ora tocca a ${rival} confermare` : `Fatto. ${rival} non è in linea: si riparte quando rientra e conferma`
-            : over ? 'La rivincita parte quando la volete entrambi' : 'Si riparte quando confermate entrambi'}
+            : view.refused ? (over ? `${rival} per ora non vuole la rivincita. Puoi riproporla quando vuoi` : `${rival} per ora non può. Puoi riprovare quando vuoi`)
+              : over ? 'La rivincita parte quando la volete entrambi' : 'Si riparte quando confermate entrambi'}
       </Ready>
       <button class="btn main" disabled={view.ready[you]} onClick={() => send({ t: over ? 'rematch' : 'next' })}>
         {view.ready[you] ? `Aspetto ${rival}…` : over ? (view.ready[opp] ? 'Accetta la rivincita' : 'Rivincita') : 'Prossima mano'}
       </button>
+      {view.ready[you] && <button class="btn" onClick={() => send({ t: 'withdraw' })}>{over ? 'Annulla la proposta' : 'Annulla'}</button>}
+      {over && view.ready[opp] && !view.ready[you] && <button class="btn" onClick={() => send({ t: 'decline' })}>Rifiuta</button>}
       <ReactionPicker left={view.reactLeft} onPick={onReact} />
       <div class="row">
         <button class="btn" onClick={onPeek}>Vedi il tavolo</button>

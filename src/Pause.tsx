@@ -33,9 +33,11 @@ export function Pause({ view, lost, send, onExit }: { view: View; lost: boolean;
         {call ? `${rival} vuole riprendere`
           : me && them ? `Siete pronti: si riparte appena ${rival} torna al tavolo`
             : me ? (p.here ? `Fatto. Ora tocca a ${rival} confermare` : `Fatto. ${rival} non è al tavolo: si riparte quando rientra e conferma`)
-              : 'Si riparte quando confermate entrambi'}
+              : view.refused ? `${rival} per ora non può. Puoi riprovare quando vuoi` : 'Si riparte quando confermate entrambi'}
       </Ready>
       <button class="btn main xl" disabled={me} onClick={() => send({ t: 'resume' })}>{me ? `Aspetto ${rival}…` : 'Riprendi'}</button>
+      {me && <button class="btn xl" onClick={() => send({ t: 'withdraw' })}>Annulla la richiesta</button>}
+      {call && <button class="btn xl" onClick={() => send({ t: 'decline' })}>Non ora</button>}
       <button class="btn xl" onClick={onExit}>Torna alla home</button>
       {lost && <p class="waiting" role="status"><i />Connessione persa, mi ricollego</p>}
     </main>

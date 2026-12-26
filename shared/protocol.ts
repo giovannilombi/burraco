@@ -11,6 +11,9 @@ export type ClientMsg =
   | { t: 'pause-cancel' }
   | { t: 'pause-answer'; ok: boolean }
   | { t: 'resume' }
+  /** Ritira la propria conferma (rivincita, prossima mano, ripresa) oppure rifiuta quella dell'altro. */
+  | { t: 'withdraw' }
+  | { t: 'decline' }
   /** Chiede un link per continuare su un altro dispositivo. */
   | { t: 'link' }
   | { t: 'move'; move: Move }
@@ -44,6 +47,8 @@ export interface RoomStatus {
   yourTurn: boolean;
   /** Hai già confermato e aspetti l'altro. */
   youReady: boolean;
+  /** L'altro ha rifiutato la tua ultima richiesta. */
+  refused: boolean;
   /** L'altro giocatore ti aspetta, e da quando. */
   wait: { kind: 'rematch' | 'next' | 'resume' | 'here'; since: number } | null;
   at: number;
