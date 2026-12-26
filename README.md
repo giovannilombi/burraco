@@ -18,6 +18,16 @@ npm run deploy         # richiede `npx wrangler login`
 npm run deploy:prova   # sito di prova separato: https://burraco-prova.giovanni-lombi.workers.dev
 ```
 
+## Tornare alla versione di prima
+
+Il tag `v1-uno-contro-uno` è il sito com'era prima dei tavoli. Per ripubblicarlo si usa il ramo `ripristino-1vs1`, che è lo stesso gioco con in più quanto serve a Cloudflare per accettarlo dopo i tavoli:
+
+```sh
+git switch ripristino-1vs1 && npm run deploy   # poi: git switch main
+```
+
+Le partite a due restano; i tavoli non si aprono, ma i loro dati non si perdono.
+
 ## Notifiche
 
 Il Worker firma e cifra da solo le notifiche push. Serve una chiave privata, da creare una volta sola:
