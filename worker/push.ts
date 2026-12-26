@@ -61,8 +61,8 @@ export function parseSub(x: any, testHost?: string): PushSub | null {
   } catch { return null; }
 }
 
-/** false se l'iscrizione non esiste più e va dimenticata. */
-export async function sendPush(sub: PushSub, data: unknown, topic: string, secret: string, site: string): Promise<boolean> {
+/** Risponde con lo stato HTTP del servizio: 404 e 410 dicono che l'iscrizione non esiste più. */
+async function send(sub: PushSub, data: unknown, topic: string, secret: string, site: string): Promise<number> {
   const r = await fetch(sub.endpoint, {
     method: 'POST',
     headers: {
@@ -73,5 +73,21 @@ export async function sendPush(sub: PushSub, data: unknown, topic: string, secre
     body: await encrypt(JSON.stringify(data), sub),
   });
   if (!r.ok) console.warn('Notifica non accettata', r.status, new URL(sub.endpoint).hostname);
-  return r.status !== 404 && r.status !== 410;
+  return r.status;
+}
+
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/**
+ * Un'iscrizione appena creata può risultare inesistente (404 o 410) per alcuni secondi, poi funziona:
+ * si riprova prima di darla per persa. Lo stesso per i guasti momentanei del servizio.
+ */
+export async function sendPush(...args: Parameters<typeof send>): Promise<number> {
+  let status = 0;
+  for (const wait of [0, 2500, 4000, 6000]) {
+    if (wait) await pause(wait);
+    status = await send(...args).catch(() => 0);
+    if (status >= 200 && status < 300) return status;
+    if (status && status !== 404 && status !== 410 && status !== 429 && status < 500) break;
+  }
+  return status;
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { b64, encrypt, parseSub, unb64 } from '../worker/push';
+import { describe, expect, it, vi } from 'vitest';
+import { b64, encrypt, parseSub, sendPush, unb64 } from '../worker/push';
 
 // Esempio ufficiale dell'appendice A di RFC 8291.
 const sub = { endpoint: 'https://fcm.googleapis.com/x', p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' };
@@ -19,5 +19,19 @@ describe('notifiche', () => {
     expect(parseSub(sub)).toEqual(sub);
     for (const endpoint of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.it/x', 'https://127.0.0.1/x', 'https://evil.it/push.apple.com', 'boh']) expect(parseSub({ ...sub, endpoint })).toBeNull();
     expect(parseSub({ ...sub, endpoint: 'https://web.push.apple.com/abc' })).not.toBeNull();
+  });
+  it('riprova se un’iscrizione appena creata risulta inesistente', async () => {
+    const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+    const secret = JSON.stringify(await crypto.subtle.exportKey('jwk', k.privateKey));
+    vi.stubGlobal('setTimeout', (f: () => void) => queueMicrotask(f));
+    const run = async (...codes: number[]) => {
+      let n = 0;
+      vi.stubGlobal('fetch', async () => new Response(null, { status: codes[Math.min(n++, codes.length - 1)] }));
+      return [await sendPush(sub, {}, 'x', secret, 'https://example.com'), n];
+    };
+    expect(await run(410, 410, 201)).toEqual([201, 3]);
+    expect(await run(410)).toEqual([410, 4]);
+    expect(await run(403)).toEqual([403, 1]);
+    vi.unstubAllGlobals();
   });
 });

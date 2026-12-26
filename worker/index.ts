@@ -52,6 +52,13 @@ export default {
       return json({ error: 'Riprova tra poco' }, 503);
     }
     if (url.pathname === '/api/push' && req.method === 'GET') return json({ key: env.VAPID_KEY ? publicKey(env.VAPID_KEY) : null });
+    if (url.pathname === '/api/push/test' && req.method === 'POST') {
+      if (Number(req.headers.get('content-length') ?? 0) > 2000) return json({ error: 'Richiesta troppo grande' }, 413);
+      const sub = parseSub(((await req.json().catch(() => null)) as any)?.sub, env.PUSH_TEST_HOST);
+      if (!sub || !env.VAPID_KEY) return json({ error: 'Iscrizione non valida' }, 400);
+      const status = await sendPush(sub, { title: 'Notifiche attive', body: 'Ti avviserò così quando tocca a te o qualcuno ti aspetta.', url: '/' }, 'prova', env.VAPID_KEY, SITE);
+      return status >= 200 && status < 300 ? json({ ok: true }) : json({ error: 'Notifica non riuscita' }, 502);
+    }
     if ((url.pathname === '/api/status' || url.pathname === '/api/push') && req.method === 'POST') {
       if (Number(req.headers.get('content-length') ?? 0) > 4000) return json({ error: 'Richiesta troppo grande' }, 413);
       const b = (await req.json().catch(() => null)) as any;
@@ -232,8 +239,8 @@ export class Room extends DurableObject<Env> {
     for (const token of [d.tokens[seat], ...(d.extra?.[seat] ?? [])]) {
       const sub = token && d.subs?.[token];
       if (!sub) continue;
-      this.ctx.waitUntil(sendPush(sub, { title, body, url: `/p/${d.code}` }, d.code, key, SITE).then(async (alive) => {
-        if (alive || d.subs?.[token]?.endpoint !== sub.endpoint) return;
+      this.ctx.waitUntil(sendPush(sub, { title, body, url: `/p/${d.code}` }, d.code, key, SITE).then(async (status) => {
+        if ((status !== 404 && status !== 410) || d.subs?.[token]?.endpoint !== sub.endpoint) return;
         delete d.subs[token];
         await this.ctx.storage.put('room', d);
       }).catch((e) => console.warn('Notifica non riuscita', String(e))));
