@@ -30,7 +30,7 @@ export type ServerMsg =
   | { t: 'full' }
   | { t: 'gone' };
 
-export interface RoomInfo { host: string; options: Options; full: boolean }
+export interface RoomInfo { host: string; options: Options; full: boolean; created: number }
 
 /** Una partita conclusa, vista da chi la chiede. */
 export interface PastGame { at: number; mine: number; theirs: number; won: boolean | null; resigned: boolean }
@@ -47,6 +47,7 @@ export interface RoomStatus {
   /** L'altro giocatore ti aspetta, e da quando. */
   wait: { kind: 'rematch' | 'next' | 'resume' | 'here'; since: number } | null;
   at: number;
+  created: number;
   past: PastGame[];
 }
 

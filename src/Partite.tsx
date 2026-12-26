@@ -11,7 +11,7 @@ const kind = (mode: string, secs?: number) => (secs ? `${mode}, ${secs} secondi`
 export const typeLabel = (o: Options) => kind(modeLabel(o.mode), o.turnSecs);
 
 const time = (t: number) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-function stamp(t: number) {
+export function stamp(t: number) {
   const d = new Date(t), now = new Date();
   if (d.toDateString() === now.toDateString()) return `oggi alle ${time(t)}`;
   return `${d.toLocaleDateString('it-IT', { day: 'numeric', month: 'short', ...(d.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })} alle ${time(t)}`;
@@ -76,7 +76,7 @@ function useStatuses() {
 
 function state(r: Row): string {
   const s = r.s;
-  if (!r.rival) return 'Invito non ancora accettato';
+  if (!r.rival) return s ? `Invito creato ${stamp(s.created)}` : 'Invito non ancora accettato';
   if (!s) return '';
   if (s.youReady) return s.status === 'over' ? 'Rivincita proposta' : `Aspetti ${r.rival}`;
   if (s.paused) return 'In pausa';

@@ -119,7 +119,7 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
   if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
   if (state.view.paused) return <Pause view={state.view} lost={net === 'lost'} send={send} onExit={home} />;
   if (counting) return <Countdown onEnd={() => setCounting(false)} />;
-  if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;
+  if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} created={state.view.created} onExit={home} />;
   return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} error={error} send={send} onExit={home}
     device={device} onDevice={() => { setDevice((d) => ({ ...d, url: null })); send({ t: 'link' }); }} />;
 }

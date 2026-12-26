@@ -93,6 +93,8 @@ interface RoomData {
   reacts?: [Reacts, Reacts];
   timer: Timer | null;
   touched: number;
+  /** Assente nelle partite più vecchie. */
+  created?: number;
   /** Partita in pausa, con il tempo che restava al turno. */
   pause?: { by: Seat; ready: [boolean, boolean]; timer: { stage: Timer['stage']; total: number; left: number } | null } | null;
   /** Pause fatte da ciascuno in questa partita: la prima è libera, le altre si chiedono. */
@@ -123,13 +125,13 @@ export class Room extends DurableObject<Env> {
 
   async create(code: string, options: Options, name: string, token: string): Promise<boolean> {
     if (this.d) return false;
-    this.d = { code, match: newMatch(options, name), tokens: [token, null], timer: null, touched: Date.now(), logged: false };
+    this.d = { code, match: newMatch(options, name), tokens: [token, null], timer: null, touched: Date.now(), created: Date.now(), logged: false };
     this.tell();
     await this.save();
     return true;
   }
   async info(): Promise<RoomInfo | null> {
-    return this.d && { host: this.d.match.names[0], options: this.d.match.options, full: !!this.d.tokens[1] };
+    return this.d && { host: this.d.match.names[0], options: this.d.match.options, full: !!this.d.tokens[1], created: this.d.created ?? this.d.touched };
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -173,7 +175,7 @@ export class Room extends DurableObject<Env> {
       wait: asks && ready[opp] && !ready[you]
         ? { kind: d.pause ? 'resume' : m.status === 'over' ? 'rematch' : 'next', since: d.since?.[opp] || d.touched }
         : m.status === 'playing' && here !== null && (!d.pause || ready[you]) ? { kind: 'here', since: here } : null,
-      at: d.touched,
+      at: d.touched, created: d.created ?? d.touched,
       past: (d.past ?? []).map((p) => ({ at: p.at, mine: p.scores[you], theirs: p.scores[opp], won: p.winner === 'draw' || p.winner === null ? null : p.winner === you, resigned: p.resigned })),
     };
   }
@@ -467,7 +469,7 @@ export class Room extends DurableObject<Env> {
         ...base, ...(p && { hand: null, ev: null }),
         code: d.code, online, timer, react: this.reactFor(s), reactLeft: this.reactLeft(s),
         paused: p ? { by: p.by, ready: p.ready, here: this.hereSince(other(s)) !== null } : null,
-        ask: d.ask ?? null, freePause: !d.pauses?.[s],
+        ask: d.ask ?? null, freePause: !d.pauses?.[s], created: d.created ?? d.touched,
       } });
     }
   }

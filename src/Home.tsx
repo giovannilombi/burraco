@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { modeLabel, type Mode, type Options } from '../shared/engine';
 import type { RoomInfo } from '../shared/protocol';
 import { PushInvite } from './Notifiche';
-import { Calls, GameList, History, useGames } from './Partite';
+import { Calls, GameList, History, stamp, useGames } from './Partite';
 import { prefs, saveGame, setPrefs, token } from './prefs';
 import { Rules, SettingsForm } from './Settings';
 import { CardFace, Icon, Seg, Sheet } from './ui';
@@ -147,7 +147,7 @@ export function Join({ info, onJoin }: { info: RoomInfo; onJoin: () => void }) {
     <main class="home">
       <Hero />
       <h1>{info.host} ti sfida</h1>
-      <p class="lead">{modeLabel(info.options.mode)}. {timeLabel(info.options)}.</p>
+      <p class="lead">{modeLabel(info.options.mode)}. {timeLabel(info.options)}. Invito creato {stamp(info.created)}.</p>
       <form onSubmit={(e) => { e.preventDefault(); if (name.trim()) { setPrefs({ name: name.trim() }); onJoin(); } }}>
         <NameField value={name} set={setName} />
         <button class="btn main xl" disabled={!name.trim()}>Entra e gioca</button>
@@ -156,21 +156,29 @@ export function Join({ info, onJoin }: { info: RoomInfo; onJoin: () => void }) {
   );
 }
 
-export function Lobby({ code, options, onExit }: { code: string; options: Options; onExit: () => void }) {
-  const link = `${location.origin}/p/${code}`;
+/** Testo dell'invito: con l'ora di creazione, sempre uguale per lo stesso link, si distingue dagli altri nella chat. */
+export function inviteText(o: Options, created: number) {
+  const d = new Date(created);
+  const day = d.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' }), hour = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  return `Giochiamo a burraco? ${modeLabel(o.mode)}, ${timeLabel(o).toLowerCase()}.\nPartita creata ${day} alle ${hour}.`;
+}
+
+export function Lobby({ code, options, created, onExit }: { code: string; options: Options; created: number; onExit: () => void }) {
+  const link = `${location.origin}/p/${code}`, text = inviteText(options, created);
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* il link resta selezionabile */ }
+    try { await navigator.clipboard.writeText(`${text}\n${link}`); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* il link resta selezionabile */ }
   };
   return (
     <main class="home lobby">
       <Hero />
       <h1>Invita chi vuoi battere</h1>
-      <p class="lead">{modeLabel(options.mode)}. {timeLabel(options)}. Si parte appena entra il secondo giocatore, poi il link si blocca.</p>
+      <p class="lead">Si parte appena entra il secondo giocatore, poi il link si blocca.</p>
+      <p class="invite-text">{text}</p>
       <output class="link">{link.replace(/^https?:\/\//, '')}</output>
       <div class="row">
-        {'share' in navigator && <button class="btn main xl" onClick={() => navigator.share({ title: 'Burraco', text: 'Giochiamo a burraco?', url: link }).catch(() => {})}><Icon n="share" />Manda il link</button>}
-        <button class={`btn xl ${'share' in navigator ? '' : 'main'}`} onClick={copy}><Icon n="copy" />{copied ? 'Copiato' : 'Copia'}</button>
+        {'share' in navigator && <button class="btn main xl" onClick={() => navigator.share({ title: 'Burraco', text, url: link }).catch(() => {})}><Icon n="share" />Manda il link</button>}
+        <button class={`btn xl ${'share' in navigator ? '' : 'main'}`} onClick={copy}><Icon n="copy" />{copied ? 'Copiato' : 'Copia l’invito'}</button>
       </div>
       <p class="waiting"><i />Aspetto l’avversario</p>
       <PushInvite text="Ti avviso quando l’avversario entra, anche ad app chiusa?" />

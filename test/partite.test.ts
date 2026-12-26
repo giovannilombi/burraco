@@ -5,6 +5,7 @@ let P: typeof import('../src/Partite');
 beforeAll(async () => {
   vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
   vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('Image', class {});
   vi.stubGlobal('addEventListener', () => {});
   P = await import('../src/Partite');
 });
@@ -25,4 +26,11 @@ it('minuti fino a un’ora, poi data e ora', () => {
   expect(P.ago(now - min, now)).toBe('un minuto fa');
   expect(P.ago(now - 59 * min, now)).toBe('59 minuti fa');
   expect(P.ago(new Date(2025, 0, 3, 9, 5).getTime(), now)).toMatch(/^3 gen 2025 alle 09:05$/);
+});
+
+it('l’invito dice che partita è e quando è stata creata', async () => {
+  const { inviteText } = await import('../src/Home');
+  const at = new Date(2026, 11, 26, 14, 5).getTime();
+  expect(inviteText({ mode: { type: 'points', target: 2005 }, turnSecs: 90 }, at)).toBe('Giochiamo a burraco? Ai 2005 punti, 90 secondi per turno.\nPartita creata sabato 26 dicembre alle 14:05.');
+  expect(inviteText({ mode: { type: 'single' }, turnSecs: 0 }, at)).toContain('Mano secca, senza limite di tempo.');
 });
