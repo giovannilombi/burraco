@@ -7,7 +7,8 @@
     "dev": "vite build && wrangler dev",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy --env=\"\"",
+    "deploy:prova": "npm run build && wrangler deploy --env prova"
   },
   "dependencies": {
     "@fontsource-variable/sofia-sans": "^5.3.1",
