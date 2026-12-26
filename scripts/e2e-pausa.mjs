@@ -3,7 +3,7 @@
 import { chromium } from 'playwright';
 import { createServer } from 'node:http';
 import { createDecipheriv, createECDH, createHmac, randomBytes } from 'node:crypto';
-const U = process.argv[2] ?? 'http://localhost:8787', OUT = process.argv[3], LOCAL = U.includes('localhost');
+const U = process.argv[2] ?? 'http://localhost:8787', OUT = process.argv[3], LOCAL = U.includes('localhost'), PORT = Number(process.env.PUSH_PORT ?? 8799);
 const ok = (c, m) => { if (!c) throw new Error('FALLITO: ' + m); console.log('ok', m); };
 const b = await chromium.launch({ channel: 'chrome' });
 const mk = async (init, arg) => { const c = await b.newContext({ viewport: { width: 412, height: 915 } }); if (init) await c.addInitScript(init, arg); const p = await c.newPage(); p.on('pageerror', (e) => { console.log('ERRORE PAGINA', e.message); process.exitCode = 1; }); return p; };
@@ -18,12 +18,12 @@ const srv = createServer((q, r) => { const parts = []; q.on('data', (d) => parts
   const key = mac(prk, Buffer.concat([Buffer.from('Content-Encoding: aes128gcm\0'), one])).subarray(0, 16), iv = mac(prk, Buffer.concat([Buffer.from('Content-Encoding: nonce\0'), one])).subarray(0, 12);
   const d = createDecipheriv('aes-128-gcm', key, iv); d.setAuthTag(data.subarray(-16)); const t = Buffer.concat([d.update(data.subarray(0, -16)), d.final()]);
   got.push({ ...JSON.parse(t.subarray(0, -1).toString()), signed: /^vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=[\w-]{87}$/.test(q.headers.authorization) }); r.writeHead(201).end(); }); });
-if (LOCAL) await new Promise((r) => srv.listen(8799, '127.0.0.1', r));
+if (LOCAL) await new Promise((r) => srv.listen(PORT, '127.0.0.1', r));
 const push = async (re, m) => { if (!LOCAL) return; for (let i = 0; i < 40 && !got.some((g) => re.test(`${g.title} ${g.body}`)); i++) await new Promise((r) => setTimeout(r, 100)); ok(got.some((g) => re.test(`${g.title} ${g.body}`) && g.signed), `notifica: ${m} (${got.map((g) => g.title).join(' | ')})`); got.length = 0; };
 const quiet = async (m) => { if (!LOCAL) return; await new Promise((r) => setTimeout(r, 700)); ok(!got.length, `nessuna notifica ${m}`); };
 
 const A = await mk();
-const B = await mk((s) => { if (!s || location.protocol === 'about:') return; localStorage.setItem('burraco.push', JSON.stringify(s)); }, LOCAL && { endpoint: 'http://127.0.0.1:8799/anna', p256dh: ec.getPublicKey('base64url'), auth: auth.toString('base64url') });
+const B = await mk((s) => { if (!s || location.protocol === 'about:') return; localStorage.setItem('burraco.push', JSON.stringify(s)); }, LOCAL && { endpoint: `http://127.0.0.1:${PORT}/anna`, p256dh: ec.getPublicKey('base64url'), auth: auth.toString('base64url') });
 await A.goto(U); await A.waitForTimeout(1200); await shot(A, '60-home');
 await A.getByText('Crea una partita').click(); await A.getByLabel('Il tuo nome').fill('Giovanni'); await A.getByRole('button', { name: /Libero/ }).click(); await A.getByRole('radio', { name: '60 secondi' }).click(); await A.getByText('Crea e invita').click(); await A.waitForSelector('.link'); await shot(A, '61-invito');
 await B.goto(A.url()); await B.getByLabel('Il tuo nome').fill('Anna'); await B.getByText('Entra e gioca').click(); await B.waitForSelector('.hand .card'); await A.waitForSelector('.hand .card');

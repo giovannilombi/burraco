@@ -3,7 +3,9 @@ import type { Meld } from '../../shared/engine';
 import { pack, type Placed } from '../pack';
 
 /** full: carte intere. narrow: solo numero e seme, senza il bianco di lato. list: riassunto a parole, se proprio non ci stanno. */
-export interface Packed { mode: 'full' | 'narrow' | 'list'; w: number; f: number; placed: Placed[]; ghost: { left: number; top: number; width?: number } | null }
+/** fold: da questa carta in poi la combinazione continua in una seconda colonna, attaccata alla prima. */
+export type Spot = Placed & { fold?: number };
+export interface Packed { mode: 'full' | 'narrow' | 'list'; w: number; f: number; placed: Spot[]; ghost: { left: number; top: number; width?: number } | null }
 export interface Box { melds: Meld[]; W: number; h: number }
 
 const F_MAX = 18, F_MIN = 13, TAG = 17, GAP_X = 5, GAP_Y = 4;
@@ -11,7 +13,20 @@ const narrowWidth = (f: number) => Math.ceil(f * 1.42) + 3;
 /** In questo carattere Q e J scendono sotto la riga: per leggerle serve una striscia più alta. */
 const strip = (c: Card, f: number) => f * (rank(c) === 11 || rank(c) === 12 ? 0.94 : 0.78);
 
-type Step = 'larga' | 'stretta' | 'centro';
+type Step = 'larga' | 'stretta' | 'piega' | 'centro';
+/** Una combinazione lunga su due colonne: ogni numero resta intero. */
+function folded(m: Meld, f: number) {
+  const fold = Math.ceil(m.cards.length / 2), crop = f * 1.12, tops: number[] = [];
+  let y = 0, total = 0;
+  m.cards.forEach((c, i) => {
+    if (i === fold) y = 0;
+    tops.push(y);
+    total = Math.max(total, y + crop);
+    y += strip(c, f);
+  });
+  return { fold, tops, total };
+}
+
 function stripTops(m: Meld, f: number, step: Step, room: number): number[] | null {
   const n = m.cards.length, all = m.cards.slice(0, -1);
   let heights = all.map((c) => (step === 'larga' ? f * 0.98 : strip(c, f)));
@@ -36,16 +51,22 @@ export function packNarrow(melds: Meld[], W: number, h: number, fMax = F_MAX): P
     const w = narrowWidth(f), k = Math.floor((W - 12 + GAP_X) / (w + GAP_X));
     if (k < 1) return null;
     for (const order of [inOrder, byHeight]) {
-      const col = Array<number>(k).fill(0), placed: Placed[] = [];
-      const lowest = () => col.reduce((c, y, j) => (y < col[c] ? j : c), 0);
+      const col = Array<number>(k).fill(0), placed: Spot[] = [];
+      /** La colonna più corta; per chi ne occupa due, la coppia di colonne più corta. */
+      const under = (c: number, span: number) => Math.max(...col.slice(c, c + span));
+      const lowest = (span = 1) => col.reduce((c, _, j) => (j + span <= k && under(j, span) < under(c, span) ? j : c), 0);
       const ok = order.every((i) => {
         const tops = stripTops(melds[i], f, step, H - TAG - f * 1.12);
         if (!tops) return false;
-        const crop = f * 1.12, total = tops[tops.length - 1] + crop, size = total + TAG, c = lowest();
-        const y = col[c] ? col[c] + GAP_Y : 0;
+        const crop = f * 1.12;
+        let one: { tops: number[]; total: number; fold?: number } = { tops, total: tops[tops.length - 1] + crop };
+        if (step === 'piega' && one.total + TAG > H) one = folded(melds[i], f);
+        const span = one.fold ? 2 : 1, size = one.total + TAG;
+        if (span > k) return false;
+        const c = lowest(span), low = under(c, span), y = low ? low + GAP_Y : 0;
         if (y + size > H) return false;
-        placed[i] = { m: melds[i], left: 6 + c * (w + GAP_X), top: 6 + y, total, crop, tops };
-        col[c] = y + size;
+        placed[i] = { m: melds[i], left: 6 + c * (w + GAP_X), top: 6 + y, crop, ...one };
+        col.fill(y + size, c, c + span);
         return true;
       });
       if (!ok) continue;
@@ -59,7 +80,12 @@ export function packNarrow(melds: Meld[], W: number, h: number, fMax = F_MAX): P
     const P = attempt(f, 'larga') ?? attempt(f, 'stretta');
     if (P) return P;
   }
-  // Poi, solo nelle combinazioni molto lunghe, si avvicinano le carte di mezzo.
+  // Poi le combinazioni più alte del tavolo continuano in una seconda colonna.
+  for (let f = Math.min(fMax, 16); f >= F_MIN; f -= 0.5) {
+    const P = attempt(f, 'piega');
+    if (P) return P;
+  }
+  // Se manca anche la larghezza, si avvicinano le carte di mezzo.
   for (let f = Math.min(fMax, 16); f >= F_MIN; f -= 0.5) {
     const P = attempt(f, 'stretta') ?? attempt(f, 'centro');
     if (P) return P;

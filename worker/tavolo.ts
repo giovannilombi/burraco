@@ -47,6 +47,8 @@ export async function tableRoutes(req: Request, url: URL, env: Env): Promise<Res
   if (!m) return json({ error: 'Non trovato' }, 404);
   if (m[2]) return at(m[1]).fetch(req);
   const info = await at(m[1]).info();
+  // Il codice scritto a mano può essere di una partita a due: non è un errore.
+  if (url.searchParams.has('esiste')) return json({ table: !!info });
   return info ? json(info) : json({ error: 'Partita non trovata' }, 404);
 }
 

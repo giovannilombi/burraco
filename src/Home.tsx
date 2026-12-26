@@ -103,8 +103,8 @@ export function Home({ go }: { go: (path: string) => void }) {
             e.preventDefault();
             if (deviceCode.length !== 10) return;
             // Il codice non dice quanti si è al tavolo: lo si chiede al server. Senza risposta vale il gioco a due.
-            const r = await fetch(`/api/tavoli/${deviceCode.slice(0, 6)}`).catch(() => null);
-            go(`/${r?.ok ? 't' : 'p'}/${deviceCode.slice(0, 6)}#dispositivo=${deviceCode.slice(6)}`);
+            const r = await fetch(`/api/tavoli/${deviceCode.slice(0, 6)}?esiste`).then((x) => x.json() as Promise<{ table?: boolean }>).catch(() => null);
+            go(`/${r?.table ? 't' : 'p'}/${deviceCode.slice(0, 6)}#dispositivo=${deviceCode.slice(6)}`);
           }}>
             <p>Sul dispositivo con cui stai giocando apri il menu della partita, scegli “Cambia dispositivo” e scrivi qui il codice.</p>
             <label class="field code"><span>Codice</span>

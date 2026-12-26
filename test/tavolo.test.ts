@@ -222,7 +222,7 @@ it('opzioni', () => {
 
 describe('disposizione sugli schermi', () => {
   it('in partite simulate tutto sta nello spazio, e il riassunto non serve quasi mai', () => {
-    const seen = { full: 0, narrow: 0, list: 0 };
+    const seen = { full: 0, narrow: 0, list: 0, fold: 0, cut: 0 };
     let smallest = 99;
     // Altezze di avversari e di chi gioca, misurate nel browser (in quattro, il caso più stretto): 5 pollici, 6,5 pollici, computer.
     const where: Record<string, number> = {};
@@ -238,11 +238,15 @@ describe('disposizione sugli schermi', () => {
             seen[P.mode]++;
             if (P.mode === 'list') where[`${W} ${kind} ${H}`] = (where[`${W} ${kind} ${H}`] ?? 0) + 1;
             if (P.mode === 'narrow') smallest = Math.min(smallest, P.f);
-            for (const p of P.placed) if (p.left + P.w > w + 0.5 || p.top + p.total > H) throw new Error(`fuori: ${kind} ${seed} ${P.mode}`);
+            if (P.mode === 'narrow') for (const p of P.placed) {
+              if (p.fold) seen.fold++;
+              if (p.tops.some((t, i) => i && i !== p.fold && t - p.tops[i - 1] < P.f * 0.7)) seen.cut++;
+            }
+            for (const p of P.placed) if (p.left + P.w * (p.fold ? 2 : 1) > w + 0.5 || p.top + p.total > H) throw new Error(`fuori: ${kind} ${seed} ${P.mode}`);
           }
         }
       }
-    console.log(`carte intere ${seen.full}, strette ${seen.narrow}, riassunto ${seen.list}, carattere minimo ${smallest}`, where);
+    console.log(`carte intere ${seen.full}, strette ${seen.narrow}, riassunto ${seen.list}, carattere minimo ${smallest}, combinazioni piegate ${seen.fold}, con numeri tagliati ${seen.cut}`, where);
     expect(seen.list).toBeLessThan((seen.full + seen.narrow) * 0.005);
     expect(smallest).toBeGreaterThanOrEqual(13);
   }, 120_000);

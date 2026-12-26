@@ -3,33 +3,32 @@ import { BONUS, grade, type Meld } from '../../shared/engine';
 import { cardName, rank, RANKS, suit, type Card } from '../../shared/cards';
 import type { TableView } from '../../shared/tavolo';
 import { list } from '../../shared/tavolo';
-import type { Placed } from '../pack';
 import { GRADE_LABEL, pileSpots } from '../Table';
 import { CardBack, CardFace, Icon, Suit, useSize } from '../ui';
-import type { Packed } from './pack';
+import type { Packed, Spot } from './pack';
 
 /** Quando la scritta intera non ci sta. */
 const SHORT = { puro: 'P', semipuro: 'SP', sporco: 'S' };
 
-const Column = memo(({ p, w, slim, hot, laid, canTake, onTap }: { p: Placed; w: number; slim: boolean; hot: boolean; laid: Set<Card>; canTake: boolean; onTap?: (c: Card | null) => void }) => {
-  const { m, tops, total, crop } = p, g = grade(m), last = m.cards.length - 1;
+const Column = memo(({ p, w, slim, hot, laid, canTake, onTap }: { p: Spot; w: number; slim: boolean; hot: boolean; laid: Set<Card>; canTake: boolean; onTap?: (c: Card | null) => void }) => {
+  const { m, tops, total, crop, fold = m.cards.length } = p, g = grade(m), last = m.cards.length - 1;
   // Le strisce possono essere sottili: vale la carta nuova più vicina al dito, entro pochi pixel.
   const nearest = (e: MouseEvent) => {
-    const y = e.clientY - (e.currentTarget as HTMLElement).getBoundingClientRect().top;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect(), y = e.clientY - r.top, second = fold <= last && e.clientX - r.left > w;
     let best: Card | null = null, dist = 10;
     m.cards.forEach((c, i) => {
-      if (!laid.has(c)) return;
-      const d = Math.max(tops[i] - y, y - (tops[i + 1] ?? total), 0);
+      if (!laid.has(c) || (i >= fold) !== second) return;
+      const d = Math.max(tops[i] - y, y - (i === fold - 1 ? total : tops[i + 1] ?? total), 0);
       if (d < dist) { best = c; dist = d; }
     });
     return best;
   };
   return (
-    <div class={`meld ${slim ? 'slim' : ''} ${hot ? 'hot' : ''} ${g ?? ''}`} data-m={m.id} style={{ left: p.left, top: p.top }} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(nearest(e)); })}>
+    <div class={`meld ${slim ? 'slim' : ''} ${hot ? 'hot' : ''} ${g ?? ''}`} data-m={m.id} style={{ left: p.left, top: p.top, ...(fold <= last ? { width: w * 2 } : {}) }} data-drop={onTap ? `meld:${m.id}` : undefined} onClick={onTap && ((e) => { e.stopPropagation(); onTap(nearest(e)); })}>
       <div class="col" style={{ height: total }}>
         {m.cards.map((c, i) => (
-          <CardFace key={c} c={c} cls={`h ${i === m.wild ? 'asw' : ''} ${laid.has(c) ? 'laid' : ''} ${i === last && (slim || crop < w * 1.3) ? 'crop' : ''}`} {...(canTake && laid.has(c) ? { role: 'button', tabIndex: 0, title: 'Riprendi in mano', onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') onTap?.(c); } } : {})}
-            style={{ top: tops[i], zIndex: i, ...(i === last ? { height: crop } : {}) }} />
+          <CardFace key={c} c={c} cls={`h ${i === m.wild ? 'asw' : ''} ${laid.has(c) ? 'laid' : ''} ${(i === last || i === fold - 1) && (slim || crop < w * 1.3) ? 'crop' : ''}`} {...(canTake && laid.has(c) ? { role: 'button', tabIndex: 0, title: 'Riprendi in mano', onKeyDown: (e: KeyboardEvent) => { if (e.key === 'Enter') onTap?.(c); } } : {})}
+            style={{ top: tops[i], zIndex: i, ...(i >= fold ? { left: w } : {}), ...(i === last || i === fold - 1 ? { height: fold <= last ? total - tops[i] : crop } : {}) }} />
         ))}
       </div>
       {g ? <span class={`tag ${g}`} title={`Burraco ${GRADE_LABEL[g].toLowerCase()}`}>{slim || w < 54 ? SHORT[g] : GRADE_LABEL[g]}{!slim && w > 62 && ` ${BONUS[g]}`}</span> : <span class="tag n">{m.cards.length}</span>}

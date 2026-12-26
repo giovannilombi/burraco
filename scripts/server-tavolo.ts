@@ -1,6 +1,6 @@
 // Prova del server dei tavoli da tre e da quattro, senza browser: partite intere, pause, assenze, segretezza.
 // Uso: BASE=http://localhost:8787 sh scripts/e2e.sh server-tavolo
-import { O, ok, P, play, post, sleep, status, table, until } from './tavolo-lib';
+import { O, ok, P, play, post, sleep, status, table, think, until } from './tavolo-lib';
 
 // Partite intere
 for (const [o, names] of [[O({}), ['Anna', 'Marco', 'Lucia']], [O({ kind: 'ally', mode: { type: 'hands', count: 3 } }), ['Anna', 'Marco', 'Lucia']]] as const) {
@@ -131,5 +131,35 @@ await until(() => who.view.hand!.turn !== turn, 'mossa automatica', 20_000);
 ok(who.view.ev!.type === 'discard' && who.view.ev!.auto && who.view.hand!.turn === (turn + 1) % 3, 'tempo scaduto: pesca e scarta da solo');
 for (const p of timed) await p.close();
 for (const [path, body, want] of [['/api/tavoli', { name: 'A', token: 'x' }, 400], ['/api/tavoli/answer', { token: 'x'.repeat(30), code: 'AAAAAA', action: 'decline' }, 404], ['/api/tavoli/altro', { token: 'x'.repeat(30) }, 404]] as const) ok((await post(path, body)).status === want, `${path}: ${want}`);
+
+// Notifiche: finto servizio in locale (.dev.vars: PUSH_TEST_HOST=127.0.0.1:8799; altra porta con PUSH_PORT), una coda per persona
+if ((process.env.BASE ?? 'localhost').includes('localhost')) {
+  const PORT = Number(process.env.PUSH_PORT ?? 8799);
+  const { createServer } = await import('node:http'), { createDecipheriv, createECDH, createHmac, randomBytes } = await import('node:crypto');
+  const ec = createECDH('prime256v1'); ec.generateKeys(); const auth = randomBytes(16), got: Record<string, { title: string; body: string; url: string }[]> = {};
+  const mac = (k: Buffer, d: Buffer) => createHmac('sha256', k).update(d).digest(), one = Buffer.from([1]);
+  createServer((q, r) => { const parts: Buffer[] = []; q.on('data', (d) => parts.push(d)); q.on('end', () => {
+    const m = Buffer.concat(parts), salt = m.subarray(0, 16), pub = m.subarray(21, 86), data = m.subarray(86);
+    const prk = mac(salt, mac(mac(auth, ec.computeSecret(pub)), Buffer.concat([Buffer.from('WebPush: info\0'), ec.getPublicKey(), pub, one])));
+    const c = createDecipheriv('aes-128-gcm', mac(prk, Buffer.concat([Buffer.from('Content-Encoding: aes128gcm\0'), one])).subarray(0, 16), mac(prk, Buffer.concat([Buffer.from('Content-Encoding: nonce\0'), one])).subarray(0, 12));
+    c.setAuthTag(data.subarray(-16)); const t = Buffer.concat([c.update(data.subarray(0, -16)), c.final()]);
+    (got[q.url!.slice(1)] ??= []).push(JSON.parse(t.subarray(0, -1).toString())); r.writeHead(201).end(); }); }).listen(PORT, '127.0.0.1');
+  const heard = async (who: string, re: RegExp) => { await until(() => got[who]?.some((x) => re.test(`${x.title}: ${x.body}`)), `notifica ${re} (${JSON.stringify(got[who])})`); const x = got[who].find((y) => re.test(`${y.title}: ${y.body}`))!; ok(/^\/t\/[A-Z2-9]{6}$/.test(x.url), `notifica a ${who}: ${x.title}: ${x.body}`); got[who] = []; };
+  const sub = (who: string) => ({ endpoint: `http://127.0.0.1:${PORT}/${who}`, p256dh: ec.getPublicKey('base64url'), auth: auth.toString('base64url') });
+  const host = new P('Anna', ''); host.code = (await post('/api/tavoli', { name: 'Anna', options: O({ kind: 'pairs' }), token: host.token })).body.code; await host.open();
+  ok((await post('/api/tavoli/push', { token: host.token, codes: [host.code], sub: sub('anna') })).status === 200, 'iscrizione accettata');
+  await host.close();
+  const rest: P[] = [];
+  for (const n of ['Marco', 'Giulia', 'Lucia']) rest.push(await new P(n, host.code).open());
+  await heard('anna', /Marco è al tavolo: Mancano ancora 2 persone/).catch(() => heard('anna', /è al tavolo/)); await until(() => rest[0].view.names.every(Boolean), 'pieno'); await sleep(300);
+  await host.open(); await until(() => host.view?.names.every(Boolean), 'pieno'); await post('/api/tavoli/push', { token: rest[2].token, codes: [host.code], sub: sub('lucia') }); await rest[2].close();
+  got.lucia = []; host.send({ t: 'start' }); await heard('lucia', /Siete tutti al tavolo: Si comincia/);
+  const [M1, G1, L1] = rest; await until(() => host.view.status === 'playing', 'via');
+  const three = [host, M1, G1], first = host.view.hand!.turn; while (host.view.hand!.turn !== 3) { const p = three.find((x) => x.view.you === host.view.hand!.turn)!, n = host.view.ev!.n; p.send({ t: 'move', move: think(p.view) }); await until(() => host.view.ev!.n > n, 'mossa'); }
+  if (first !== 3) await heard('lucia', /Tocca a te/); // altrimenti l'ha già detto l'avviso d'inizio
+  M1.send({ t: 'pause' }); await until(() => host.view.paused, 'pausa'); for (const p of three) p.send({ t: 'resume' }); await heard('lucia', /ti aspettano: Vogliono riprendere la partita in pausa\. Manchi solo tu/);
+  G1.send({ t: 'quit' }); await heard('lucia', /Giulia ha lasciato il tavolo/);
+  ok(L1.other.length === 0, 'nessun messaggio inatteso');
+}
 console.log('Tutto a posto');
 process.exit(0);
