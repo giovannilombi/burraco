@@ -43,7 +43,9 @@ let token = load<string>('token', '');
 if (!token) store('token', (token = crypto.randomUUID()));
 export { token };
 
-export interface SavedGame { code: string; rival: string | null; mode: string; secs?: number; at: number }
+export interface SavedGame { code: string; rival: string | null; mode: string; secs?: number; at: number;
+  /** Tavolo da tre o da quattro. */
+  table?: boolean }
 export const savedGames = () => load<SavedGame[]>('games', []).filter((g) => Date.now() - g.at < 14 * 864e5);
 export function saveGame(g: SavedGame) {
   store('games', [g, ...savedGames().filter((x) => x.code !== g.code)].slice(0, 20));

@@ -13,6 +13,7 @@ import { Connection, type NetStatus } from './net';
 import { Countdown, Pause } from './Pause';
 import { applyPrefs, forgetGame, prefs, saveGame, savedGames, setPrefs } from './prefs';
 import { refreshPush } from './push';
+import { TableRoom } from './tavolo/Stanza';
 
 applyPrefs();
 
@@ -26,6 +27,8 @@ function App() {
   const go = useCallback((p: string) => { history.pushState(null, '', p); setPath(location.pathname); scrollTo(0, 0); }, []);
   const code = path.match(/^\/p\/([a-z2-9]{6})\/?$/i)?.[1].toUpperCase();
   if (code) return <Room key={code} code={code} home={() => go('/')} />;
+  const table = path.match(/^\/t\/([a-z2-9]{6})\/?$/i)?.[1].toUpperCase();
+  if (table) return <TableRoom key={table} code={table} home={() => go('/')} />;
   return <Home go={go} />;
 }
 

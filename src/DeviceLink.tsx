@@ -7,7 +7,7 @@ export function DeviceLink({ url, lost }: { url: string | null; lost: boolean })
   const qr = useMemo(() => (url ? renderSVG(url, { border: 0 }) : ''), [url]);
   const [copied, setCopied] = useState(false);
   if (!url) return <p>{lost ? 'Connessione assente. Riapri questa finestra quando torni online.' : 'Preparo il codice…'}</p>;
-  const [, room, pin] = url.match(/\/p\/(\w+)#dispositivo=(\w+)$/)!;
+  const [, room, pin] = url.match(/\/[pt]\/(\w+)#dispositivo=(\w+)$/)!;
   const copy = async () => {
     try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* resta il codice da scrivere */ }
   };

@@ -1,4 +1,4 @@
-import type { GameEvent, Seat } from '../shared/engine';
+import type { GameEvent } from '../shared/engine';
 
 /** Fa volare le carte tra mano, tavolo e monte clonandole in un livello sopra tutto. */
 interface Spot { r: DOMRect; zone: string; el: HTMLElement }
@@ -20,7 +20,8 @@ export const snapshot = () => {
 };
 export const resetFly = () => { prev = null; };
 
-export function fly(ev: GameEvent, you: Seat) {
+/** `rival`: da dove partono e dove arrivano le carte di chi ha mosso. */
+export function fly(ev: Omit<GameEvent, 'seat'> & { seat: number }, you: number, rival = '.bar.opp .count') {
   const before = prev;
   prev = null;
   if (!before || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -49,7 +50,7 @@ export function fly(ev: GameEvent, you: Seat) {
     if (!from) {
       if (deal) from = at('.stock .card');
       else if (now.zone === 'hand') from = ev.pozzetto ? at('.pozzetti') : at('.stock .card');
-      else if (ev.seat !== you) from = at('.bar.opp .count');
+      else if (ev.seat !== you) from = at(rival);
     }
     if (!from || !from.width || !now.r.width) continue;
     go(now.el, from, now.r, deal ? i * 45 : Math.min(i * 25, 250));
@@ -63,7 +64,7 @@ export function fly(ev: GameEvent, you: Seat) {
     el.animate([{ transform: `translate(${o.left - r.left}px,${o.top - r.top}px) scale(${o.width / r.width})` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.75,.25,1)' });
   }
   if (ev.type === 'back' && ev.seat !== you) {
-    const b = at('.bar.opp .count');
+    const b = at(rival);
     for (const c of ev.cards) {
       const was = before.get(String(c));
       if (!b || !was) continue;
@@ -76,7 +77,7 @@ export function fly(ev: GameEvent, you: Seat) {
     }
   }
   if (ev.type === 'draw' && ev.seat !== you) {
-    const a = document.querySelector<HTMLElement>('.game .stock .card'), b = at('.bar.opp .count');
+    const a = document.querySelector<HTMLElement>('.game .stock .card'), b = at(rival);
     if (a && b) {
       const r = a.getBoundingClientRect(), k = a.cloneNode(true) as HTMLElement;
       k.style.cssText = `position:fixed;left:${r.left}px;top:${r.top}px;margin:0;--w:${r.width}px;transform-origin:0 0`;

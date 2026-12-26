@@ -3,7 +3,7 @@ import { other, type View } from '../shared/engine';
 import { RESUME_SECS, type ClientMsg } from '../shared/protocol';
 import { buzz, sfx } from './sound';
 
-export function Ready({ names, ready, call, children }: { names: [string, string]; ready: [boolean, boolean]; call: boolean; children: string }) {
+export function Ready({ names, ready, call, children }: { names: string[]; ready: boolean[]; call: boolean; children: string }) {
   return (
     <div class={`ready ${call ? 'call' : ''}`} role="status">
       <p>{children}</p>

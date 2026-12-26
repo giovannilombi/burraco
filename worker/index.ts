@@ -1,29 +1,12 @@
 import { DurableObject } from 'cloudflare:workers';
 import { autoMove, deal, newMatch, other, parseOptions, play, resign, RuleError, startMatch, viewFor, type Match, type Options, type Seat } from '../shared/engine';
 import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, REACTIONS_PER_TURN, RESUME_SECS, type ClientMsg, type PushSub, type RoomInfo, type RoomStatus, type ServerMsg } from '../shared/protocol';
+import { cleanName, CODE, HERE_MS, IDLE_MS, json, randomCode, SITE, validToken, type Env } from './common';
 import { parseSub, publicKey, sendPush } from './push';
 import { rng } from './random';
+import { tableRoutes } from './tavolo';
 
-interface Env {
-  ROOMS: DurableObjectNamespace<Room>; ASSETS: Fetcher;
-  /** Chiave privata per le notifiche (JWK, segreto del Worker). Senza, le notifiche sono spente. */
-  VAPID_KEY?: string;
-  /** Solo nelle prove locali: host di un finto servizio di notifica. */
-  PUSH_TEST_HOST?: string;
-}
-
-const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-const IDLE_MS = 14 * 24 * 3600_000;
-/** Tra un avviso "è al tavolo" e il successivo. */
-const HERE_MS = 10 * 60_000;
-const SITE = 'https://burraco.giovanni-lombi.workers.dev';
-const CODE = /^[A-Z2-9]{6}$/;
-
-const randomCode = (n: number) => Array.from({ length: n }, () => ALPHABET[rng(ALPHABET.length)]).join('');
-const cleanName = (x: unknown) =>
-  typeof x === 'string' ? [...x.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 16).join('') : '';
-const validToken = (x: unknown): x is string => typeof x === 'string' && x.length >= 20 && x.length <= 64;
-const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { 'cache-control': 'no-store' } });
+export { Table } from './tavolo';
 
 export default {
   async fetch(req, env) {
@@ -39,6 +22,7 @@ export default {
     const origin = req.headers.get('origin');
     if (origin && origin !== url.origin) return json({ error: 'Origine non consentita' }, 403);
 
+    if (url.pathname.startsWith('/api/tavoli')) return tableRoutes(req, url, env);
     if (url.pathname === '/api/rooms' && req.method === 'POST') {
       if (Number(req.headers.get('content-length') ?? 0) > 2000) return json({ error: 'Richiesta troppo grande' }, 413);
       const b = (await req.json().catch(() => null)) as any;

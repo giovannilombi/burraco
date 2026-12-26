@@ -35,8 +35,8 @@ export type ServerMsg =
 
 export interface RoomInfo { host: string; options: Options; full: boolean; created: number }
 
-/** Una partita conclusa, vista da chi la chiede. */
-export interface PastGame { at: number; mine: number; theirs: number; won: boolean | null; resigned: boolean }
+/** Una partita conclusa, vista da chi la chiede. In tre e in quattro: punti di ogni squadra e se è stata interrotta. */
+export interface PastGame { at: number; mine: number; theirs: number; won: boolean | null; resigned: boolean; table?: [string, number][]; aborted?: boolean }
 /** Situazione di una partita per l'elenco nella home. */
 export interface RoomStatus {
   code: string;
@@ -50,10 +50,12 @@ export interface RoomStatus {
   /** L'altro ha rifiutato la tua ultima richiesta. */
   refused: boolean;
   /** L'altro giocatore ti aspetta, e da quando. */
-  wait: { kind: 'rematch' | 'next' | 'resume' | 'here'; since: number } | null;
+  wait: { kind: 'rematch' | 'next' | 'resume' | 'here'; since: number; who?: string[] } | null;
   at: number;
   created: number;
   past: PastGame[];
+  /** Solo in tre e in quattro: tipo di tavolo, posti occupati, a chi tocca. */
+  table?: { label: string; names: string[]; seats: number; turn: string | null; missing: string[] };
 }
 
 export const REACTIONS_PER_TURN = 3;

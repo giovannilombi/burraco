@@ -28,7 +28,10 @@ async function post(path: string, body: unknown, secs = 12) {
   const r = await within(fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => { throw new PushError(OFFLINE); }), secs, OFFLINE);
   if (!r.ok) throw new PushError('Il server non ha accettato la richiesta. Riprova tra poco.');
 }
-const tellServer = (sub: PushSub | null) => post('/api/push', { token, codes: savedGames().map((g) => g.code), sub });
+async function tellServer(sub: PushSub | null) {
+  const codes = (table: boolean) => savedGames().filter((g) => !!g.table === table).map((g) => g.code), tables = codes(true);
+  await Promise.all([post('/api/push', { token, codes: codes(false), sub }), tables.length && post('/api/tavoli/push', { token, codes: tables, sub })]);
+}
 /** Notifica di prova: fa il giro completo, dal server al dispositivo. */
 export const testPush = () => post('/api/push/test', { sub: pushSub() }, 30);
 

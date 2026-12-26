@@ -1,7 +1,8 @@
 // Burraco in tre e in quattro. Le regole di combinazioni, chiusura e punti sono quelle di engine.ts;
 // qui cambiano i posti a tavola e le squadre, che nel gioco con alleanza nascono durante la mano.
 import { isWild, sumPoints, type Card } from './cards';
-import { arrange, discardProblem, extend, finishProblem, grade, parseOptions, RuleError, type GameEvent, type Match, type Meld, type Mode, type Move, type Options, type Rng } from './engine';
+import type { ClientMsg, ServerMsg } from './protocol';
+import { arrange, discardProblem, extend, finishProblem, grade, modeLabel, parseOptions, RuleError, type GameEvent, type Match, type Meld, type Mode, type Move, type Options, type Rng } from './engine';
 
 /** solo: in tre, ognuno per sé. ally: in tre, chi prende il pozzetto da 18 gioca contro gli altri due. pairs: in quattro, a coppie. */
 export type Kind = 'solo' | 'ally' | 'pairs';
@@ -294,7 +295,6 @@ export interface TableView {
   code: string;
   options: TableOptions;
   names: (string | null)[];
-  online: boolean[];
   status: Match['status'];
   scores: number[];
   history: TableResult[];
@@ -314,8 +314,10 @@ export interface TableView {
   reacts: { seat: number; n: number; i: number; age: number }[];
   reactLeft: number;
   /** Tavolo in pausa: le carte non vengono mandate a nessuno. `by` è -1 se si è fermato da solo. */
-  paused: null | { by: number; ready: boolean[]; closing: boolean[] };
-  /** Da quanto manca ciascuno (null se è al tavolo) e chi ha premuto "Abbandona". */
+  paused: null | { by: number; ready: boolean[] };
+  /** Chi è d'accordo a chiudere la partita senza vincitore. */
+  closing: boolean[];
+  /** Da quanti millisecondi manca ciascuno (null se è al tavolo) e chi ha premuto "Abbandona". */
   away: (number | null)[];
   quit: boolean[];
   /** Richiesta di pausa in corso, con le risposte già date. */
@@ -327,7 +329,7 @@ export interface TableView {
   /** Chi ha creato la partita può spostare i posti prima dell'inizio. */
   host: number;
 }
-export type TableExtras = 'code' | 'online' | 'timer' | 'reacts' | 'reactLeft' | 'paused' | 'away' | 'quit' | 'ask' | 'freePause' | 'refused' | 'created' | 'host';
+export type TableExtras = 'code' | 'timer' | 'reacts' | 'reactLeft' | 'paused' | 'closing' | 'away' | 'quit' | 'ask' | 'freePause' | 'refused' | 'created' | 'host';
 export function tableView(m: TableMatch, you: number): Omit<TableView, TableExtras> {
   const h = m.hand, mine = h?.turn === you;
   const { options, names, status, scores, history, ready, winners, aborted } = m;
@@ -351,3 +353,25 @@ export function parseTableOptions(x: any): TableOptions | null {
 export const KIND_LABEL: Record<Kind, string> = { solo: 'In tre, ognuno per sé', ally: 'In tre con alleanza', pairs: 'In quattro, a coppie' };
 /** "Anna", "Anna e Marco", "Anna, Marco e Lucia". */
 export const list = (names: string[]) => (names.length < 2 ? names[0] ?? '' : `${names.slice(0, -1).join(', ')} e ${names[names.length - 1]}`);
+export const tableLabel = (o: TableOptions) => `${KIND_LABEL[o.kind]}. ${modeLabel(o.mode)}`;
+
+/** Messaggi al server del tavolo: quelli del gioco a due, più posti, abbandono e chiusura concordata. */
+export type TableMsg = Exclude<ClientMsg, { t: 'resign' }>
+  /** Prima dell'inizio: ci si sposta su un posto libero, oppure chi ha creato la partita ne scambia due. */
+  | { t: 'sit'; seat: number }
+  | { t: 'swap'; a: number; b: number }
+  | { t: 'start' }
+  | { t: 'quit' }
+  | { t: 'close'; on: boolean };
+export type TableReply = Exclude<ServerMsg, { t: 'state' }> | { t: 'state'; view: TableView };
+export interface TableInfo { host: string; options: TableOptions; names: string[]; full: boolean; created: number }
+
+/** Dopo quanto tempo di assenza il tavolo si ferma da solo. */
+export const AWAY_SECS = 60;
+/** Quanti sì servono per una pausa: la maggioranza degli altri. */
+export const pauseVotes = (seats: number) => Math.ceil((seats - 1) / 2);
+/** Chi deve essere d'accordo per chiudere: tutti, tranne chi manca. Chi è solo al tavolo non può chiudere per gli altri, a meno che abbiano abbandonato. */
+export function closers(away: (number | null)[], quit: boolean[]): number[] | null {
+  const here = quit.flatMap((q, i) => (!q && (away[i] ?? 0) < AWAY_SECS * 1000 ? [i] : []));
+  return here.length > 1 || (here.length === 1 && quit.filter(Boolean).length === quit.length - 1) ? here : null;
+}

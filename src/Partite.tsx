@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { modeLabel, type Options } from '../shared/engine';
+import { list } from '../shared/tavolo';
 import type { RoomStatus } from '../shared/protocol';
-import { addHistory, forgetGame, load, pastGames, savedGames, saveGame, store, token, type SavedGame } from './prefs';
+import { addHistory, forgetGame, load, pastGames, savedGames, saveGame, store, token, type PastEntry, type SavedGame } from './prefs';
 import { PushInvite } from './Notifiche';
 import { buzz, sfx } from './sound';
 import { Icon, Sheet } from './ui';
@@ -9,6 +10,11 @@ import { Icon, Sheet } from './ui';
 const n = (x: number) => x.toLocaleString('it-IT', { useGrouping: 'always' } as Intl.NumberFormatOptions);
 const kind = (mode: string, secs?: number) => (secs ? `${mode}, ${secs} secondi` : mode);
 export const typeLabel = (o: Options) => kind(modeLabel(o.mode), o.turnSecs);
+const label = (s: RoomStatus) => s.table?.label ?? modeLabel(s.options.mode);
+const path = (r: SavedGame) => `/${r.table ? 't' : 'p'}/${r.code}`;
+/** Chi aspetta: a un tavolo da tre o da quattro possono essere più persone. */
+const waiting = (r: Row) => list(r.s?.wait?.who ?? [r.rival!]);
+const many = (r: Row) => (r.s?.wait?.who?.length ?? 1) > 1;
 
 const time = (t: number) => new Date(t).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 export function stamp(t: number) {
@@ -27,6 +33,7 @@ const WHY = {
   rematch: ['Vuole la rivincita', 'Accetta e gioca', 'Rifiuta'], next: ['Vuole giocare la prossima mano', 'Entra e gioca', 'Non ora'],
   resume: ['Vuole riprendere la partita in pausa', 'Entra e riprendi', 'Non ora'], here: ['È al tavolo adesso', 'Entra e gioca', 'Nascondi'],
 } as const;
+const WHY_MANY = { rematch: 'Vogliono la rivincita', next: 'Vogliono giocare la prossima mano', resume: 'Vogliono riprendere la partita in pausa', here: 'Sono al tavolo adesso' } as const;
 
 type Row = SavedGame & { s?: RoomStatus };
 /** Per ogni avversario una sola partita per tipo (punti e tempo): prima chi ti aspetta, poi quelle in corso, poi l'ultima finita. */
@@ -47,20 +54,25 @@ function useStatuses() {
   const fetchAll = useRef(async () => {
     const games = savedGames();
     if (!games.length || document.hidden) return;
-    const r = await fetch('/api/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, codes: games.map((g) => g.code) }) });
-    if (!r.ok) return;
-    const all = (await r.json()) as Record<string, RoomStatus | null>;
+    const ask = async (url: string, some: SavedGame[]) => {
+      if (!some.length) return {};
+      const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, codes: some.map((g) => g.code) }) });
+      return r.ok ? ((await r.json()) as Record<string, RoomStatus | null>) : null;
+    };
+    const [two, more] = await Promise.all([ask('/api/status', games.filter((g) => !g.table)), ask('/api/tavoli/status', games.filter((g) => g.table)).catch(() => null)]);
+    if (!two) return;
+    const all = { ...two, ...more };
     for (const g of games) {
       const s = all[g.code];
       if (s === null) forgetGame(g.code);
       if (!s) continue;
-      const mode = modeLabel(s.options.mode), secs = s.options.turnSecs;
+      const mode = label(s), secs = s.options.turnSecs;
       addHistory(s.past.map((p) => ({ ...p, id: `${g.code}-${p.at}`, rival: s.rival ?? 'Avversario', mode, secs })));
     }
     // Riscritte dalla meno recente, così l'elenco resta in ordine di attività.
     for (const g of [...savedGames()].sort((a, b) => a.at - b.at)) {
       const s = all[g.code];
-      if (s) saveGame({ code: g.code, rival: s.rival, mode: modeLabel(s.options.mode), secs: s.options.turnSecs, at: s.at });
+      if (s) saveGame({ code: g.code, rival: s.rival, mode: label(s), secs: s.options.turnSecs, at: s.at, ...(g.table && { table: true }) });
     }
     setRows(savedGames().map((g) => ({ ...g, s: all[g.code] ?? undefined })));
   });
@@ -74,8 +86,20 @@ function useStatuses() {
   return [rows, () => setRows(savedGames().map((g) => rows.find((r) => r.code === g.code) ?? g)), () => fetchAll.current()] as const;
 }
 
+function tableState(s: RoomStatus): string {
+  const t = s.table!;
+  if (s.status === 'waiting') return `Siete ${t.names.length + 1} su ${t.seats}. Invito creato ${stamp(s.created)}`;
+  if (s.youReady) return s.status === 'over' ? 'Rivincita proposta' : 'Aspetti gli altri';
+  if (s.refused) return s.status === 'over' ? 'Rivincita rifiutata' : 'Per ora qualcuno non può';
+  if (s.paused) return t.missing.length ? `In pausa, ${t.missing.length > 1 ? 'mancano' : 'manca'} ${list(t.missing)}` : 'In pausa';
+  if (s.status === 'playing') return s.yourTurn ? 'Tocca a te' : `Tocca a ${t.turn}`;
+  if (s.status === 'handover') return 'Prossima mano';
+  const last = s.past[s.past.length - 1];
+  return !last ? 'Finita' : last.aborted ? 'Interrotta' : `Finita: ${last.table!.map(([x, p]) => `${x} ${n(p)}`).join(', ')}`;
+}
 function state(r: Row): string {
   const s = r.s;
+  if (s?.table) return tableState(s);
   if (!r.rival) return s ? `Invito creato ${stamp(s.created)}` : 'Invito non ancora accettato';
   if (!s) return '';
   if (s.youReady) return s.status === 'over' ? 'Rivincita proposta' : `Aspetti ${r.rival}`;
@@ -100,7 +124,7 @@ export function useGames() {
       return refresh();
     }
     try {
-      const res = await fetch('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, code: r.code, action }) });
+      const res = await fetch(r.table ? '/api/tavoli/answer' : '/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token, code: r.code, action }) });
       if (!res.ok) throw new Error();
       await reload();
     } catch { setErr('Risposta non inviata. Controlla la connessione e riprova.'); }
@@ -112,7 +136,7 @@ export function useGames() {
     // Solo quando arriva qualcuno di nuovo, non a ogni controllo.
     if (key.split(',').some((k) => k && !old.current.includes(k))) { sfx('turn'); buzz([40, 60, 40]); }
     old.current = key;
-    document.title = calls.length ? `${calls[0].rival} ti aspetta! Burraco` : 'Burraco';
+    document.title = calls.length ? `${waiting(calls[0])} ${many(calls[0]) ? 'ti aspettano' : 'ti aspetta'}! Burraco` : 'Burraco';
     return () => { document.title = 'Burraco'; };
   }, [key]);
   const remove = (r: Row) => {
@@ -144,7 +168,7 @@ export function Calls({ calls, answer, err, go }: { calls: Row[]; answer: Answer
   return (
     <>
       {err && <p class="error" role="alert">{err}</p>}
-      <p class="sr" role="status">{n > 0 && `Ti aspetta: ${calls.map((r) => r.rival).join(', ')}`}</p>
+      <p class="sr" role="status">{n > 0 && `Ti aspetta: ${calls.map(waiting).join(', ')}`}</p>
       {n > 0 && (
         <section class={`calls ${n > 1 ? 'many' : ''}`} aria-label="Chi ti aspetta" style={{ '--two': Math.min(n, 2), '--three': Math.min(n, 3) }}>
           <div class="strip" ref={strip} onScroll={read} tabIndex={n > 1 ? 0 : undefined}>
@@ -152,18 +176,18 @@ export function Calls({ calls, answer, err, go }: { calls: Row[]; answer: Answer
               const w = r.s!.wait!, when = ago(w.since);
               return (
                 <article class="hot" key={r.code}>
-                  <h2>{r.rival} ti aspetta</h2>
-                  <p>{WHY[w.kind][0]}{r.s!.yourTurn && ', tocca a te'}. {typeLabel(r.s!.options)}.</p>
+                  <h2>{waiting(r)} {many(r) ? 'ti aspettano' : 'ti aspetta'}</h2>
+                  <p>{many(r) ? WHY_MANY[w.kind] : WHY[w.kind][0]}{r.s!.yourTurn && ', tocca a te'}. {r.s!.table ? kind(r.s!.table.label, r.s!.options.turnSecs) : typeLabel(r.s!.options)}.</p>
                   <small>{w.kind === 'rematch' ? `Proposta ${when}` : cap(when)}</small>
                   <div class="row">
                     <button class="btn no" onClick={() => answer(r, 'decline')}>{WHY[w.kind][2]}</button>
-                    <button class="btn yes" onClick={() => go(`/p/${r.code}`)}>{WHY[w.kind][1]}</button>
+                    <button class="btn yes" onClick={() => go(path(r))}>{WHY[w.kind][1]}</button>
                   </div>
                 </article>
               );
             })}
           </div>
-          {n > 1 && <div class="dots">{calls.map((r, i) => <button key={r.code} aria-label={`Vai a ${r.rival}, ${i + 1} di ${n}`} aria-current={i === at.i} onClick={() => to(i)}><i /></button>)}</div>}
+          {n > 1 && <div class="dots">{calls.map((r, i) => <button key={r.code} aria-label={`Vai a ${waiting(r)}, ${i + 1} di ${n}`} aria-current={i === at.i} onClick={() => to(i)}><i /></button>)}</div>}
           {at.prev && <button class="arrow prev" aria-label="Precedenti" onClick={() => to(at.i - 1)}><Icon n="back" /></button>}
           {at.next && <button class="arrow next" aria-label="Successive" onClick={() => to(at.i + 1)}><Icon n="back" /></button>}
         </section>
@@ -179,7 +203,7 @@ export function GameList({ rest, remove, answer, go, any }: { rest: Row[]; answe
       {rest.length > 0 && <h2>Le tue partite</h2>}
       {rest.map((r) => (
         <div class="saved" key={r.code}>
-          <button onClick={() => go(`/p/${r.code}`)}><b>{r.rival ? `Con ${r.rival}` : 'In attesa di un avversario'}</b>
+          <button onClick={() => go(path(r))}><b>{r.rival ? `Con ${r.rival}` : r.table ? 'In attesa degli altri' : 'In attesa di un avversario'}</b>
             <span>{state(r) && <em class={r.s?.yourTurn ? 'you' : ''}>{state(r)}. </em>}{kind(r.mode, r.secs)}</span></button>
           {r.s?.youReady && <button class="undo" onClick={() => answer(r, 'withdraw')}>Annulla</button>}
           <button class="icon" aria-label={`Togli dall’elenco la partita ${r.rival ? `con ${r.rival}` : 'in attesa'}`} onClick={() => remove(r)}><Icon n="close" /></button>
@@ -191,26 +215,31 @@ export function GameList({ rest, remove, answer, go, any }: { rest: Row[]; answe
 }
 
 export function History({ onClose }: { onClose: () => void }) {
-  const all = pastGames(), rivals = new Map<string, { name: string; won: number; lost: number; even: number }>();
-  for (const g of all) {
-    const k = g.rival.toLowerCase(), r = rivals.get(k) ?? { name: g.rival, won: 0, lost: 0, even: 0 };
-    if (g.won === null) r.even++; else if (g.won) r.won++; else r.lost++;
-    rivals.set(k, r);
-  }
+  const all = pastGames(), count = (games: PastEntry[]) => {
+    const rivals = new Map<string, { name: string; won: number; lost: number; even: number }>();
+    for (const g of games) {
+      const k = g.rival.toLowerCase(), r = rivals.get(k) ?? { name: g.rival, won: 0, lost: 0, even: 0 };
+      if (g.won === null) r.even++; else if (g.won) r.won++; else r.lost++;
+      rivals.set(k, r);
+    }
+    return [...rivals.values()];
+  };
+  const tally = (head: string, rows: ReturnType<typeof count>) => rows.length > 0 && (
+    <table class="scores">
+      <thead><tr><th>{head}</th><th>Vinte</th><th>Perse</th>{rows.some((r) => r.even) && <th>Pari</th>}</tr></thead>
+      <tbody>{rows.map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.won}</td><td>{r.lost}</td>{rows.some((x) => x.even) && <td>{r.even}</td>}</tr>)}</tbody>
+    </table>
+  );
   return (
     <Sheet title="Storico" onClose={onClose}>
       {!all.length && <p>Qui trovi le partite concluse. La prima comparirà appena ne finisci una.</p>}
-      {rivals.size > 0 && (
-        <table class="scores">
-          <thead><tr><th>Avversario</th><th>Vinte</th><th>Perse</th>{[...rivals.values()].some((r) => r.even) && <th>Pari</th>}</tr></thead>
-          <tbody>{[...rivals.values()].map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.won}</td><td>{r.lost}</td>{[...rivals.values()].some((x) => x.even) && <td>{r.even}</td>}</tr>)}</tbody>
-        </table>
-      )}
+      {tally('Avversario', count(all.filter((g) => !g.table)))}
+      {tally('Al tavolo con', count(all.filter((g) => g.table && !g.aborted)))}
       <ul class="past">
         {all.map((g) => (
           <li key={g.id}>
-            <div><b>{g.won === null ? 'Pareggio con' : g.won ? 'Vinta con' : 'Persa con'} {g.rival}</b><span>{kind(g.mode, g.secs)}{g.resigned && ', per abbandono'}</span><small>{cap(stamp(g.at))}</small></div>
-            <strong>{n(g.mine)} a {n(g.theirs)}</strong>
+            <div><b>{g.aborted ? 'Interrotta con' : g.won === null ? 'Pareggio con' : g.won ? 'Vinta con' : 'Persa con'} {g.rival}</b><span>{kind(g.mode, g.secs)}{g.resigned && ', per abbandono'}{g.table && `. ${g.table.map(([x, p]) => `${x} ${n(p)}`).join(', ')}`}</span><small>{cap(stamp(g.at))}</small></div>
+            {!g.table && <strong>{n(g.mine)} a {n(g.theirs)}</strong>}
           </li>
         ))}
       </ul>

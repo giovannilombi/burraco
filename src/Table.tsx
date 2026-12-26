@@ -55,7 +55,7 @@ export function Zone({ melds, mine, hot, canMeld, hover, empty, laid, canTake = 
   );
 }
 
-function pileSpots(n: number, W: number, H: number, w: number) {
+export function pileSpots(n: number, W: number, H: number, w: number) {
   const ch = w * 1.42, min = w * 0.44;
   const per = Math.max(1, Math.floor((W - w) / min) + 1);
   const maxRows = Math.max(1, Math.floor((H - ch) / (ch * 0.42)) + 1);
