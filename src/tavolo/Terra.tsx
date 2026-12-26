@@ -44,7 +44,7 @@ function Chip({ m, hot, onTap }: { m: Meld; hot: boolean; onTap?: () => void }) 
   if (r === 1 && first > 0) r = 14;
   const at = (x: number) => (x === 14 ? 'A' : RANKS[x]), lo = r - first;
   return (
-    <button type="button" class={`sum s${m.type === 'set' ? 0 : s} ${g ?? ''} ${hot ? 'hot' : ''}`} data-m={m.id} data-drop={onTap ? `meld:${m.id}` : undefined} disabled={!onTap} aria-label={m.cards.map(cardName).join(', ')} onClick={(e) => { e.stopPropagation(); onTap?.(); }}>
+    <button type="button" class={`gist s${m.type === 'set' ? 0 : s} ${g ?? ''} ${hot ? 'hot' : ''}`} data-m={m.id} data-drop={onTap ? `meld:${m.id}` : undefined} disabled={!onTap} aria-label={m.cards.map(cardName).join(', ')} onClick={(e) => { e.stopPropagation(); onTap?.(); }}>
       {m.type === 'set' ? <>{m.cards.length} × <b>{RANKS[r]}</b></> : <><b>{at(lo)}</b><Suit s={s} /> – <b>{at(lo + m.cards.length - 1)}</b><Suit s={s} /></>}
       {g && <em>{SHORT[g]}</em>}
     </button>

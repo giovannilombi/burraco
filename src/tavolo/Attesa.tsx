@@ -57,7 +57,7 @@ function Seats({ view, send }: { view: TableView; send: (m: TableMsg) => boolean
         })}
       </div>
       <p role="status">{pick !== null ? `Tocca il posto dove spostare ${pick === you ? 'te' : names[pick]}.`
-        : `${names[facing(you)] ? `Giochi in coppia con ${names[facing(you)]}.` : 'Di fronte a te non c’è ancora nessuno.'}${host ? ' Tocca un nome per spostarlo.' : ''}`}</p>
+        : `${names[facing(you)] ? `Giochi in coppia con ${names[facing(you)]}.` : 'Di fronte a te non c’è ancora nessuno.'}${host && names.filter(Boolean).length > 1 ? ' Tocca un nome per spostarlo.' : ''}`}</p>
     </>
   );
 }

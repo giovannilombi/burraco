@@ -67,14 +67,17 @@ export function packNarrow(melds: Meld[], W: number, h: number, fMax = F_MAX): P
   return null;
 }
 
-/** Con le carte intere non si legge più bene: meglio passare a quelle strette. */
-const tooSmall = (P: Packed, h: number) =>
-  P.w < Math.min(42, Math.max(34, Math.round((h - 32) * 0.36))) || P.placed.some((p) => p.tops.some((t, i) => i > 0 && t - p.tops[i - 1] < P.w * 0.36));
+/** Con le carte intere non si legge più bene: meglio passare a quelle strette. Sul computer c'è larghezza, e basta che i numeri restino visibili. */
+function tooSmall(P: Packed, h: number, wide: boolean) {
+  const strips = P.placed.flatMap((p) => p.tops.slice(1).map((t, i) => t - p.tops[i]));
+  if (wide) return P.w < 30 || strips.some((x) => x < 10);
+  return P.w < Math.min(42, Math.max(34, Math.round((h - 32) * 0.36))) || strips.some((x) => x < P.w * 0.36);
+}
 
 /** Dal più ricco al più compatto, con lo stesso aspetto per tutti i tavoli dati insieme. */
 export function packAll(boxes: Box[], wide: boolean): Packed[] {
   const full = boxes.map((b): Packed => ({ mode: 'full', f: 0, ...pack(b.melds, b.W, b.h, wide) }));
-  if (!full.some((P, i) => tooSmall(P, boxes[i].h))) return full;
+  if (!full.some((P, i) => tooSmall(P, boxes[i].h, wide))) return full;
   let narrow = boxes.map((b) => packNarrow(b.melds, b.W, b.h));
   if (narrow.every(Boolean)) {
     const f = Math.min(...narrow.map((n) => n!.f));

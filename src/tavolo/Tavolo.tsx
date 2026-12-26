@@ -282,10 +282,11 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
       <>
         {clock(i)}
         <span class="who">
-          <span class="name"><i class={`dot ${here ? 'on' : ''}`} title={here ? 'Al tavolo' : 'Non è al tavolo'} />{name(i)}{allied && mate && <em>con te</em>}</span>
+          <span class="name"><i class={`dot ${here ? 'on' : ''}`} title={here ? 'Al tavolo' : 'Non è al tavolo'} />{name(i)}{allied && mate && !pairs && <em>con te</em>}</span>
           {!pairs && <span class="pts"><b>{view.scores[i]}</b>{playing && !allied && ground(h.side[i]) > 0 && <span title="Punti a terra in questa mano">+{ground(h.side[i])}</span>}</span>}
         </span>
         <span class="count" aria-label={`${h.counts[i]} carte in mano`}><i class="mini" /><i class="mini" /><b>{h.counts[i]}</b></span>
+        {pairs && mate && !(turn && time) && <em class="with">con te</em>}
         {secs(i)}
       </>
     );
@@ -305,6 +306,10 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
           {top.w > 0 && rivals.map((s, i) => (
             <Melds key={s} P={up.packs[i]} melds={h.melds[s]} side={s} laid={laid} empty={allied ? 'Ancora niente a terra' : 'Niente a terra'} onTable={allied || !h.melds[s].length ? undefined : () => setZoom(others.find((x) => h.side[x] === s)!)} />
           ))}
+        </div>
+        <div class="toasts" role="status" aria-live="polite">
+          {lost && <div class="toast err">Connessione persa, mi ricollego…</div>}
+          {toast && <div key={toast.n} class={`toast ${toast.kind}`}>{toast.msg}</div>}
         </div>
       </div>
       <Middle h={h} view={view} canDraw={canDraw} canDiscard={canPlay && active.length === 1} hover={hover.t} onStock={() => { if (canDraw) move({ t: 'draw' }); }} onPile={onPile} onLook={() => setPanel('pile')} />
@@ -364,10 +369,6 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
       {zoom !== null && !allied && <Zoom view={view} seat={zoom} laid={laid} onClose={() => setZoom(null)} />}
       <div class="fly" aria-hidden="true" />
       {floats.map((r) => <Floating key={`${r.seat}-${r.n}`} i={r.i} seat={r.seat} from={name(r.seat)} />)}
-      <div class="toasts" role="status" aria-live="polite">
-        {lost && <div class="toast err">Connessione persa, mi ricollego…</div>}
-        {toast && <div key={toast.n} class={`toast ${toast.kind}`}>{toast.msg}</div>}
-      </div>
 
       {news !== null && (
         <button class="news" onClick={() => setNews(null)}><span role="alert">

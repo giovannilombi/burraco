@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Card } from '../shared/cards';
 import { arrange, autoMove, deal, extend, newMatch, play, RuleError, startMatch, type Move, type Seat } from '../shared/engine';
+import { packAll, packPair } from '../src/tavolo/pack';
 import { abortTable, alliance, autoTable, dealTable, half, isDraw, list, newTable, parseTableOptions, playTable, startTable, tableView, type Kind, type TableMatch, type TableOptions } from '../shared/tavolo';
 
 const R = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'], S: Record<string, number> = { p: 0, c: 1, f: 2, q: 3 };
@@ -217,4 +218,32 @@ it('opzioni', () => {
   expect(p({ kind: 'ally', finale: true, mode: { type: 'single' } })!.finale).toBeUndefined();
   expect([p({ kind: 'toString' }), p({}), p({ kind: 'solo', turnSecs: 5 })]).toEqual([null, null, null]);
   expect([list(['Anna']), list(['Anna', 'Marco']), list(['Anna', 'Marco', 'Lucia'])]).toEqual(['Anna', 'Anna e Marco', 'Anna, Marco e Lucia']);
+});
+
+describe('disposizione sugli schermi', () => {
+  it('in partite simulate tutto sta nello spazio, e il riassunto non serve quasi mai', () => {
+    const seen = { full: 0, narrow: 0, list: 0 };
+    let smallest = 99;
+    // Altezze di avversari e di chi gioca, misurate nel browser (in quattro, il caso più stretto): 5 pollici, 6,5 pollici, computer.
+    const where: Record<string, number> = {};
+    for (const [W, up, down, wide] of [[360, 151, 122, false], [412, 292, 220, false], [1150, 275, 242, true]] as const)
+      for (const kind of ['solo', 'ally', 'pairs'] as Kind[]) for (let seed = 0; seed < 40; seed++) {
+        const m = table(kind, seed, opts(kind, { type: 'single' })), rng = seeded(seed + 77);
+        while (m.status === 'playing') {
+          bot(m, rng);
+          const h = m.hand!, mine = h.side[0], foes = [...new Set(h.side)].filter((s) => s !== mine);
+          const duo = foes.length > 1 ? packPair(h.melds[foes[0]], h.melds[foes[1]], W, up, wide) : null;
+          const zones = duo ? [[duo.packs[0], W * duo.left, up], [duo.packs[1], W * (1 - duo.left), up]] as const : [[packAll([{ melds: h.melds[foes[0]], W, h: up }], wide)[0], W, up]] as const;
+          for (const [P, w, H] of [...zones, [packAll([{ melds: h.melds[mine], W, h: down }], wide)[0], W, down] as const]) {
+            seen[P.mode]++;
+            if (P.mode === 'list') where[`${W} ${kind} ${H}`] = (where[`${W} ${kind} ${H}`] ?? 0) + 1;
+            if (P.mode === 'narrow') smallest = Math.min(smallest, P.f);
+            for (const p of P.placed) if (p.left + P.w > w + 0.5 || p.top + p.total > H) throw new Error(`fuori: ${kind} ${seed} ${P.mode}`);
+          }
+        }
+      }
+    console.log(`carte intere ${seen.full}, strette ${seen.narrow}, riassunto ${seen.list}, carattere minimo ${smallest}`, where);
+    expect(seen.list).toBeLessThan((seen.full + seen.narrow) * 0.005);
+    expect(smallest).toBeGreaterThanOrEqual(13);
+  }, 120_000);
 });
