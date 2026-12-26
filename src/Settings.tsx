@@ -1,4 +1,5 @@
 import { setPrefs, usePrefs } from './prefs';
+import { PushSetting } from './Notifiche';
 import { Seg, Toggle } from './ui';
 
 export function SettingsForm() {
@@ -9,6 +10,7 @@ export function SettingsForm() {
       <Toggle on={p.four} set={(four) => setPrefs({ four })}>Quattro colori per i semi</Toggle>
       <Toggle on={p.sound} set={(sound) => setPrefs({ sound })}>Suoni</Toggle>
       <Toggle on={p.haptic} set={(haptic) => setPrefs({ haptic })}>Vibrazione</Toggle>
+      <PushSetting />
     </div>
   );
 }

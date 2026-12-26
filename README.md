@@ -17,4 +17,16 @@ npm test
 npm run deploy   # richiede `npx wrangler login`
 ```
 
-Le prove end-to-end richiedono Google Chrome e il server di sviluppo attivo: `OUT=/tmp/shots sh scripts/e2e.sh` e `OUT=/tmp/shots sh scripts/e2e.sh e2e-timer`.
+## Notifiche
+
+Il Worker firma e cifra da solo le notifiche push. Serve una chiave privata, da creare una volta sola:
+
+```sh
+node scripts/vapid.mjs | npx wrangler secret put VAPID_KEY
+```
+
+In locale la stessa variabile va in `.dev.vars`, che resta fuori dal repository. Anche il ritratto della home (`src/assets/regina.webp`) resta fuori: senza, compare una normale donna di cuori.
+
+## Prove
+
+`node scripts/e2e-pausa.mjs` prova pausa, rivincita, storico e notifiche; `node scripts/e2e-push.mjs` manda una notifica vera attraverso Chrome. Le prove end-to-end richiedono Google Chrome e il server di sviluppo attivo: `OUT=/tmp/shots sh scripts/e2e.sh` e `OUT=/tmp/shots sh scripts/e2e.sh e2e-timer`.

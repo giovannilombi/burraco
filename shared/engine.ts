@@ -409,8 +409,16 @@ export interface View {
   /** Ultima emoticon ricevuta e quante ne puoi ancora mandare in questo turno. */
   react: null | { n: number; i: number; age: number };
   reactLeft: number;
+  /** Partita in pausa: tavolo e carte non vengono mandati a nessuno dei due. */
+  paused: null | { by: Seat; ready: [boolean, boolean]; here: boolean };
+  /** Chi ha chiesto una pausa e aspetta risposta. */
+  ask: null | { by: Seat };
+  /** La tua prossima pausa parte subito, senza chiedere. */
+  freePause: boolean;
 }
-export function viewFor(m: Match, you: Seat): Omit<View, 'code' | 'online' | 'timer' | 'react' | 'reactLeft'> {
+/** Campi aggiunti dal server, che non dipendono dalle regole. */
+export type Extras = 'code' | 'online' | 'timer' | 'react' | 'reactLeft' | 'paused' | 'ask' | 'freePause';
+export function viewFor(m: Match, you: Seat): Omit<View, Extras> {
   const h = m.hand;
   const { options, names, status, scores, history, ready, winner, resigned } = m;
   const mine = h?.turn === you;

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { modeLabel, type Mode, type Options } from '../shared/engine';
 import type { RoomInfo } from '../shared/protocol';
-import { forgetGame, prefs, saveGame, savedGames, setPrefs, token } from './prefs';
+import { PushInvite } from './Notifiche';
+import { Calls, GameList, History, useGames } from './Partite';
+import { prefs, saveGame, setPrefs, token } from './prefs';
 import { Rules, SettingsForm } from './Settings';
 import { CardFace, Icon, Seg, Sheet } from './ui';
 
@@ -11,12 +13,23 @@ const installSubs = new Set<() => void>();
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; installSubs.forEach((f) => f()); });
 addEventListener('appinstalled', () => { installEvent = null; installSubs.forEach((f) => f()); });
 
-const HERO = [4, 5, 6, 7, 8, 9, 10].map((i) => 13 + i);
-const Hero = () => (
-  <div class="hero" aria-hidden="true">
-    {HERO.map((c, i) => <CardFace key={c} c={c} cls="v" style={{ '--i': i - 3 }} />)}
-  </div>
-);
+// Dal 6 alla Q. Il ritratto è solo qui: nel gioco la donna di cuori resta una carta come le altre.
+const HERO = [5, 6, 7, 8, 9, 10, 11].map((i) => 13 + i);
+const PORTRAIT = Object.values(import.meta.glob<string>('./assets/regina.webp', { eager: true, query: '?url', import: 'default' }))[0];
+if (PORTRAIT) new Image().src = PORTRAIT;
+function Hero() {
+  const [ok, setOk] = useState(false);
+  return (
+    <div class="hero" aria-hidden="true">
+      {HERO.map((c, i) => (
+        <div class="fan" key={c} style={{ '--i': i - 3 }}>
+          <CardFace c={c} cls={`v ${i === 6 && ok ? 'portrait' : ''}`} />
+          {i === 6 && PORTRAIT && <img src={PORTRAIT} alt="" onLoad={() => setOk(true)} style={{ visibility: ok ? 'visible' : 'hidden' }} />}
+        </div>
+      ))}
+    </div>
+  );
+}
 const NameField = ({ value, set }: { value: string; set: (v: string) => void }) => (
   <label class="field"><span>Il tuo nome</span>
     <input value={value} maxLength={16} autocomplete="nickname" enterkeyhint="done" onInput={(e) => set(e.currentTarget.value)} />
@@ -30,11 +43,11 @@ export function Home({ go }: { go: (path: string) => void }) {
   const [target, setTarget] = useState('1500');
   const [hands, setHands] = useState(4);
   const [secs, setSecs] = useState<0 | 60 | 90>(0);
-  const [panel, setPanel] = useState<'new' | 'rules' | 'settings' | 'device' | null>(null);
+  const [panel, setPanel] = useState<'new' | 'rules' | 'settings' | 'device' | 'history' | null>(null);
   const [deviceCode, setDeviceCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [games, setGames] = useState(savedGames);
+  const { calls, rest, remove } = useGames();
   const [, bump] = useState(0);
   useEffect(() => {
     const f = () => bump((n) => n + 1);
@@ -55,7 +68,7 @@ export function Home({ go }: { go: (path: string) => void }) {
       const r = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.trim(), options, token }) });
       const b = (await r.json()) as { code?: string; error?: string };
       if (!b.code) throw new Error(b.error);
-      saveGame({ code: b.code, rival: null, mode: modeLabel(mode), at: Date.now() });
+      saveGame({ code: b.code, rival: null, mode: modeLabel(mode), secs, at: Date.now() });
       go(`/p/${b.code}`);
     } catch (x) {
       setErr((x instanceof TypeError ? '' : (x as Error).message) || 'Connessione assente. Controlla la rete e riprova');
@@ -68,20 +81,12 @@ export function Home({ go }: { go: (path: string) => void }) {
       <Hero />
       <h1>Burraco</h1>
       <p class="lead">Uno contro uno, con chi vuoi tu.</p>
-      <button class="btn main xl" onClick={() => setPanel('new')}>Crea una partita</button>
-      {games.length > 0 && (
-        <section class="resume">
-          <h2>Riprendi</h2>
-          {games.map((g) => (
-            <div class="saved" key={g.code}>
-              <button onClick={() => go(`/p/${g.code}`)}><b>{g.rival ? `Con ${g.rival}` : 'In attesa di un avversario'}</b><span>{g.mode}</span></button>
-              <button class="icon" aria-label="Togli dall’elenco" onClick={() => { forgetGame(g.code); setGames(savedGames()); }}><Icon n="close" /></button>
-            </div>
-          ))}
-        </section>
-      )}
+      <Calls calls={calls} go={go} />
+      <button class={`btn xl ${calls.length ? '' : 'main'}`} onClick={() => setPanel('new')}>Crea una partita</button>
+      <GameList rest={rest} remove={remove} go={go} any={calls.length + rest.length > 0} />
       <nav class="links">
         <button onClick={() => setPanel('device')}>Continua da un altro dispositivo</button>
+        <button onClick={() => setPanel('history')}>Storico</button>
         <button onClick={() => setPanel('rules')}>Regole</button>
         <button onClick={() => setPanel('settings')}>Impostazioni</button>
         {installEvent && <button onClick={() => installEvent.prompt()}>Installa l’app</button>}
@@ -98,6 +103,7 @@ export function Home({ go }: { go: (path: string) => void }) {
           </form>
         </Sheet>
       )}
+      {panel === 'history' && <History onClose={() => setPanel(null)} />}
       {panel === 'rules' && <Sheet title="Regole" onClose={() => setPanel(null)}><Rules /></Sheet>}
       {panel === 'settings' && <Sheet title="Impostazioni" onClose={() => setPanel(null)}><SettingsForm /></Sheet>}
       {panel === 'new' && (
@@ -167,6 +173,7 @@ export function Lobby({ code, options, onExit }: { code: string; options: Option
         <button class={`btn xl ${'share' in navigator ? '' : 'main'}`} onClick={copy}><Icon n="copy" />{copied ? 'Copiato' : 'Copia'}</button>
       </div>
       <p class="waiting"><i />Aspetto l’avversario</p>
+      <PushInvite text="Ti avviso quando l’avversario entra, anche ad app chiusa?" />
       <nav class="links"><button onClick={onExit}>Torna alla home</button></nav>
     </main>
   );

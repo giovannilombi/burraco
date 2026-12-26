@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import type { PastGame } from '../shared/protocol';
 
 export interface Prefs { theme: 'verde' | 'notte' | 'chiaro'; four: boolean; sound: boolean; haptic: boolean; name: string }
 const DEFAULTS: Prefs = { theme: 'verde', four: false, sound: true, haptic: true, name: '' };
@@ -42,9 +43,18 @@ let token = load<string>('token', '');
 if (!token) store('token', (token = crypto.randomUUID()));
 export { token };
 
-export interface SavedGame { code: string; rival: string | null; mode: string; at: number }
+export interface SavedGame { code: string; rival: string | null; mode: string; secs?: number; at: number }
 export const savedGames = () => load<SavedGame[]>('games', []).filter((g) => Date.now() - g.at < 14 * 864e5);
 export function saveGame(g: SavedGame) {
-  store('games', [g, ...savedGames().filter((x) => x.code !== g.code)].slice(0, 6));
+  store('games', [g, ...savedGames().filter((x) => x.code !== g.code)].slice(0, 20));
 }
 export const forgetGame = (code: string) => store('games', savedGames().filter((g) => g.code !== code));
+
+/** Storico delle partite concluse: resta sul dispositivo anche quando il tavolo scade. */
+export interface PastEntry extends PastGame { id: string; rival: string; mode: string; secs: number }
+export const pastGames = () => load<PastEntry[]>('history', []);
+export function addHistory(list: PastEntry[]) {
+  const old = pastGames(), known = new Set(old.map((x) => x.id));
+  const add = list.filter((x) => !known.has(x.id));
+  if (add.length) store('history', [...old, ...add].sort((a, b) => b.at - a.at).slice(0, 300));
+}

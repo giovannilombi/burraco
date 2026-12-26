@@ -1,7 +1,16 @@
-import type { Move, Options, View } from './engine';
+import type { Match, Move, Options, View } from './engine';
+
+export interface PushSub { endpoint: string; p256dh: string; auth: string }
 
 export type ClientMsg =
-  | { t: 'hello'; token: string; name: string; link?: string }
+  | { t: 'hello'; token: string; name: string; link?: string; hidden?: boolean; push?: PushSub }
+  /** L'app è in primo piano oppure no: da qui dipende se mandare una notifica. */
+  | { t: 'seen'; on: boolean }
+  /** Mette in pausa; dopo la prima volta diventa una richiesta all'altro. */
+  | { t: 'pause' }
+  | { t: 'pause-cancel' }
+  | { t: 'pause-answer'; ok: boolean }
+  | { t: 'resume' }
   /** Chiede un link per continuare su un altro dispositivo. */
   | { t: 'link' }
   | { t: 'move'; move: Move }
@@ -23,6 +32,24 @@ export type ServerMsg =
 
 export interface RoomInfo { host: string; options: Options; full: boolean }
 
+/** Una partita conclusa, vista da chi la chiede. */
+export interface PastGame { at: number; mine: number; theirs: number; won: boolean | null; resigned: boolean }
+/** Situazione di una partita per l'elenco nella home. */
+export interface RoomStatus {
+  code: string;
+  rival: string | null;
+  options: Options;
+  status: Match['status'];
+  paused: boolean;
+  yourTurn: boolean;
+  /** Hai già confermato e aspetti l'altro. */
+  youReady: boolean;
+  /** L'altro giocatore ti aspetta, e da quando. */
+  wait: { kind: 'rematch' | 'next' | 'resume' | 'here'; since: number } | null;
+  at: number;
+  past: PastGame[];
+}
+
 export const REACTIONS_PER_TURN = 3;
 export const REACTIONS = ['👏', '😂', '😱', '😤', '🍀', '⏳'];
 /** Minuti di validità del link per cambiare dispositivo. */
@@ -30,3 +57,5 @@ export const LINK_MINUTES = 10;
 /** Secondi per premere OK nell'avviso, e secondi extra concessi dopo l'OK. */
 export const ALERT_SECS = 10;
 export const EXTRA_SECS = 15;
+/** Conto alla rovescia prima di riprendere dopo una pausa. */
+export const RESUME_SECS = 3;

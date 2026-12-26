@@ -1,19 +1,24 @@
 import { DurableObject } from 'cloudflare:workers';
 import { autoMove, deal, newMatch, other, parseOptions, play, resign, RuleError, startMatch, viewFor, type Match, type Options, type Seat } from '../shared/engine';
-import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, REACTIONS_PER_TURN, type ClientMsg, type RoomInfo, type ServerMsg } from '../shared/protocol';
+import { ALERT_SECS, EXTRA_SECS, LINK_MINUTES, REACTIONS, REACTIONS_PER_TURN, RESUME_SECS, type ClientMsg, type PushSub, type RoomInfo, type RoomStatus, type ServerMsg } from '../shared/protocol';
+import { parseSub, publicKey, sendPush } from './push';
+import { rng } from './random';
 
-interface Env { ROOMS: DurableObjectNamespace<Room>; ASSETS: Fetcher }
+interface Env {
+  ROOMS: DurableObjectNamespace<Room>; ASSETS: Fetcher;
+  /** Chiave privata per le notifiche (JWK, segreto del Worker). Senza, le notifiche sono spente. */
+  VAPID_KEY?: string;
+  /** Solo nelle prove locali: host di un finto servizio di notifica. */
+  PUSH_TEST_HOST?: string;
+}
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const IDLE_MS = 14 * 24 * 3600_000;
+/** Tra un avviso "è al tavolo" e il successivo. */
+const HERE_MS = 10 * 60_000;
+const SITE = 'https://burraco.giovanni-lombi.workers.dev';
+const CODE = /^[A-Z2-9]{6}$/;
 
-/** Intero uniforme in [0, n) da sorgente crittografica. */
-function rng(n: number): number {
-  const lim = Math.floor(0x1_0000_0000 / n) * n;
-  const b = new Uint32Array(1);
-  do crypto.getRandomValues(b); while (b[0] >= lim);
-  return b[0] % n;
-}
 const randomCode = (n: number) => Array.from({ length: n }, () => ALPHABET[rng(ALPHABET.length)]).join('');
 const cleanName = (x: unknown) =>
   typeof x === 'string' ? [...x.replace(/[\p{C}\s]+/gu, ' ').trim()].slice(0, 16).join('') : '';
@@ -46,6 +51,22 @@ export default {
       }
       return json({ error: 'Riprova tra poco' }, 503);
     }
+    if (url.pathname === '/api/push' && req.method === 'GET') return json({ key: env.VAPID_KEY ? publicKey(env.VAPID_KEY) : null });
+    if ((url.pathname === '/api/status' || url.pathname === '/api/push') && req.method === 'POST') {
+      if (Number(req.headers.get('content-length') ?? 0) > 4000) return json({ error: 'Richiesta troppo grande' }, 413);
+      const b = (await req.json().catch(() => null)) as any;
+      if (!validToken(b?.token) || !Array.isArray(b.codes)) return json({ error: 'Richiesta non valida' }, 400);
+      const codes = [...new Set<string>(b.codes.filter((c: unknown) => typeof c === 'string' && CODE.test(c)))].slice(0, 20);
+      if (url.pathname === '/api/status') {
+        const all = await Promise.all(codes.map((c) => env.ROOMS.getByName(c).status(b.token).catch(() => undefined)));
+        // null: la partita non esiste più. Se una risposta manca per un errore, la si omette.
+        return json(Object.fromEntries(codes.map((c, i) => [c, all[i]]).filter(([, v]) => v !== undefined)));
+      }
+      const sub = b.sub === null ? null : parseSub(b.sub, env.PUSH_TEST_HOST);
+      if (b.sub !== null && !sub) return json({ error: 'Iscrizione non valida' }, 400);
+      await Promise.all(codes.map((c) => env.ROOMS.getByName(c).setPush(b.token, sub)));
+      return json({ ok: true });
+    }
     const m = url.pathname.match(/^\/api\/rooms\/([A-Z2-9]{6})(\/ws)?$/);
     if (!m) return json({ error: 'Non trovato' }, 404);
     const room = env.ROOMS.getByName(m[1]);
@@ -57,6 +78,8 @@ export default {
 
 interface Timer { stage: 'turn' | 'alert' | 'extra'; deadline: number; total: number }
 interface DeviceLink { code: string; until: number; misses: number }
+interface Seen { seat: Seat; at?: number; hidden?: boolean }
+interface Past { at: number; scores: [number, number]; winner: Match['winner']; resigned: boolean }
 interface Reacts { turn: string; used: number; n: number; i: number; at: number }
 interface RoomData {
   code: string;
@@ -70,6 +93,21 @@ interface RoomData {
   reacts?: [Reacts, Reacts];
   timer: Timer | null;
   touched: number;
+  /** Partita in pausa, con il tempo che restava al turno. */
+  pause?: { by: Seat; ready: [boolean, boolean]; timer: { stage: Timer['stage']; total: number; left: number } | null } | null;
+  /** Pause fatte da ciascuno in questa partita: la prima è libera, le altre si chiedono. */
+  pauses?: [number, number];
+  ask?: { by: Seat } | null;
+  /** Quando ciascuno ha dato l'ultima conferma (rivincita, prossima mano, ripresa). */
+  since?: [number, number];
+  /** Partite concluse a questo tavolo, dalla più vecchia. */
+  past?: Past[];
+  logged?: boolean;
+  /** Iscrizioni alle notifiche, per dispositivo. */
+  subs?: Record<string, PushSub>;
+  /** Ultima situazione notificata, per non ripetersi, e ultimo avviso "è al tavolo" ricevuto da ciascuno. */
+  told?: string;
+  nudged?: [number, number];
 }
 
 export class Room extends DurableObject<Env> {
@@ -85,7 +123,8 @@ export class Room extends DurableObject<Env> {
 
   async create(code: string, options: Options, name: string, token: string): Promise<boolean> {
     if (this.d) return false;
-    this.d = { code, match: newMatch(options, name), tokens: [token, null], timer: null, touched: Date.now() };
+    this.d = { code, match: newMatch(options, name), tokens: [token, null], timer: null, touched: Date.now(), logged: false };
+    this.tell();
     await this.save();
     return true;
   }
@@ -100,8 +139,120 @@ export class Room extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  private seen(ws: WebSocket): Seen | null {
+    return ws.deserializeAttachment() as Seen | null;
+  }
   private seatOf(ws: WebSocket): Seat | null {
-    return (ws.deserializeAttachment() as { seat: Seat } | null)?.seat ?? null;
+    return this.seen(ws)?.seat ?? null;
+  }
+  private seatFor(d: RoomData, token: string): Seat | null {
+    const s = d.tokens.indexOf(token);
+    const i = s !== -1 ? s : d.extra?.findIndex((x) => x.includes(token)) ?? -1;
+    return i === -1 ? null : (i as Seat);
+  }
+  /** Da quando il giocatore ha la partita aperta davanti; null se non sta guardando. */
+  private hereSince(seat: Seat): number | null {
+    let at: number | null = null;
+    for (const w of this.ctx.getWebSockets()) {
+      const s = this.seen(w);
+      if (w.readyState === WebSocket.OPEN && s?.seat === seat && !s.hidden) at = Math.min(at ?? Infinity, s.at ?? Date.now());
+    }
+    return at;
+  }
+
+  async status(token: string): Promise<RoomStatus | null> {
+    const d = this.d, you = d && this.seatFor(d, token);
+    if (!d || you === null) return null;
+    this.record(d);
+    const m = d.match, opp = other(you), here = this.hereSince(opp);
+    const ready = d.pause ? d.pause.ready : m.ready, asks = !!d.pause || m.status === 'handover' || m.status === 'over';
+    return {
+      code: d.code, rival: m.names[opp], options: m.options, status: m.status, paused: !!d.pause,
+      yourTurn: m.status === 'playing' && !d.pause && m.hand?.turn === you,
+      youReady: asks && ready[you],
+      wait: asks && ready[opp] && !ready[you]
+        ? { kind: d.pause ? 'resume' : m.status === 'over' ? 'rematch' : 'next', since: d.since?.[opp] || d.touched }
+        : m.status === 'playing' && here !== null && (!d.pause || ready[you]) ? { kind: 'here', since: here } : null,
+      at: d.touched,
+      past: (d.past ?? []).map((p) => ({ at: p.at, mine: p.scores[you], theirs: p.scores[opp], won: p.winner === 'draw' || p.winner === null ? null : p.winner === you, resigned: p.resigned })),
+    };
+  }
+  async setPush(token: string, sub: PushSub | null) {
+    const d = this.d;
+    if (!d || this.seatFor(d, token) === null) return;
+    d.subs = { ...d.subs };
+    if (sub) d.subs[token] = sub;
+    else delete d.subs[token];
+    await this.ctx.storage.put('room', d);
+  }
+
+  /** Mette a storico la partita appena conclusa. */
+  private record(d: RoomData) {
+    const m = d.match;
+    if (m.status !== 'over' || d.logged) return;
+    // Partite finite prima che esistesse lo storico: vale l'ora dell'ultima mossa.
+    const at = d.logged === false ? Date.now() : d.touched;
+    d.past = [...(d.past ?? []), { at, scores: [...m.scores] as [number, number], winner: m.winner, resigned: m.resigned }].slice(-30);
+    d.logged = true;
+  }
+  /** Avvisa un giocatore sui suoi dispositivi, se non ha già la partita davanti. */
+  private notify(seat: Seat, title: string, body: string) {
+    const d = this.d!, key = this.env.VAPID_KEY;
+    if (!key || this.hereSince(seat) !== null) return;
+    for (const token of [d.tokens[seat], ...(d.extra?.[seat] ?? [])]) {
+      const sub = token && d.subs?.[token];
+      if (!sub) continue;
+      this.ctx.waitUntil(sendPush(sub, { title, body, url: `/p/${d.code}` }, d.code, key, SITE).then(async (alive) => {
+        if (alive || d.subs?.[token]?.endpoint !== sub.endpoint) return;
+        delete d.subs[token];
+        await this.ctx.storage.put('room', d);
+      }).catch((e) => console.warn('Notifica non riuscita', String(e))));
+    }
+  }
+  /** Dopo ogni cambiamento: è cambiato il turno, è finita la mano o si è ripartiti? */
+  private tell() {
+    const d = this.d!, m = d.match, was = d.told;
+    const now = `${m.status}/${m.history.length}/${m.status === 'playing' ? m.hand!.turn : ''}/${m.turns ?? 0}`;
+    if (now === was) return;
+    d.told = now;
+    if (was === undefined) return;
+    const from = was.split('/')[0], name = (s: Seat) => m.names[other(s)] ?? 'Avversario';
+    for (const s of [0, 1] as Seat[]) {
+      const mine = m.hand?.turn === s, next = mine ? 'Tocca a te.' : `Tocca a ${name(s)}.`;
+      if (m.status === 'playing' && from === 'waiting') this.notify(s, `${name(s)} è al tavolo`, `Si comincia! ${next}`);
+      else if (m.status === 'playing' && from === 'over') this.notify(s, 'Si gioca la rivincita!', `${name(s)} ha accettato. ${next}`);
+      else if (m.status === 'playing' && from === 'handover') this.notify(s, 'Si gioca la prossima mano', next);
+      else if (m.status === 'playing' && mine) this.notify(s, 'Tocca a te', `${name(s)} ha giocato.`);
+      else if (m.status === 'handover') this.notify(s, 'Mano finita', `Guarda i punti della partita con ${name(s)}.`);
+      else if (m.status === 'over') this.notify(s, 'Partita finita', m.winner === 'draw' ? `Pareggio con ${name(s)}.` : m.winner === s ? `Hai vinto contro ${name(s)}!` : `Ha vinto ${name(s)}. Vuoi la rivincita?`);
+    }
+  }
+  /** Il giocatore ha aperto la partita: riparte se era in pausa e siete pronti entrambi, altrimenti si avvisa l'altro. */
+  private arrive(seat: Seat) {
+    const d = this.d!, opp = other(seat);
+    if (d.match.status !== 'playing') return;
+    if (d.pause) return this.tryResume();
+    d.nudged ??= [0, 0];
+    if (this.hereSince(opp) === null && Date.now() - d.nudged[opp] > HERE_MS) {
+      d.nudged[opp] = Date.now();
+      this.notify(opp, `${d.match.names[seat]} è al tavolo`, d.match.hand?.turn === opp ? 'Aspetta la tua mossa.' : 'Ha ripreso la vostra partita.');
+    }
+  }
+  private startPause(by: Seat) {
+    const d = this.d!, t = d.timer;
+    d.pauses ??= [0, 0];
+    d.pauses[by]++;
+    d.pause = { by, ready: [false, false], timer: t && { stage: t.stage, total: t.total, left: Math.max(1000, t.deadline - Date.now()) } };
+    d.ask = null;
+    d.timer = null;
+  }
+  /** Si riparte solo con entrambi pronti e davanti al tavolo, dai secondi che restavano. */
+  private tryResume() {
+    const d = this.d!, p = d.pause;
+    if (!p || !p.ready[0] || !p.ready[1] || this.hereSince(0) === null || this.hereSince(1) === null) return;
+    d.pause = null;
+    if (p.timer) d.timer = { stage: p.timer.stage, total: p.timer.total, deadline: Date.now() + p.timer.left + RESUME_SECS * 1000 };
+    else this.startTimer(RESUME_SECS);
   }
   private send(ws: WebSocket, m: ServerMsg) {
     try { ws.send(JSON.stringify(m)); } catch { /* connessione già chiusa */ }
@@ -129,8 +280,7 @@ export class Room extends DurableObject<Env> {
 
   private async hello(ws: WebSocket, d: RoomData, msg: ClientMsg & { t: 'hello' }) {
     if (!validToken(msg.token)) return ws.close(4000, 'Token non valido');
-    let seat = d.tokens.indexOf(msg.token) as Seat | -1;
-    if (seat === -1) seat = (d.extra?.findIndex((x) => x.includes(msg.token)) ?? -1) as Seat | -1;
+    let seat: Seat | -1 = this.seatFor(d, msg.token) ?? -1;
     if (seat === -1 && typeof msg.link === 'string') {
       seat = (d.links?.findIndex((l) => l && l.code === msg.link && l.until > Date.now()) ?? -1) as Seat | -1;
       if (seat === -1) {
@@ -159,9 +309,13 @@ export class Room extends DurableObject<Env> {
       startMatch(d.match, rng, rng(2) as Seat);
       this.startTimer(3);
     }
-    ws.serializeAttachment({ seat });
+    const hidden = msg.hidden === true;
+    ws.serializeAttachment({ seat, at: Date.now(), hidden } satisfies Seen);
+    const sub = msg.push && parseSub(msg.push, this.env.PUSH_TEST_HOST);
+    if (sub) d.subs = { ...d.subs, [msg.token]: sub };
     // Tutti si erano disconnessi: il tempo era in pausa e riparte da capo.
-    if (d.match.status === 'playing' && !d.timer) this.startTimer();
+    if (d.match.status === 'playing' && !d.timer && !d.pause) this.startTimer();
+    if (!hidden) this.arrive(seat);
     await this.commit();
   }
 
@@ -169,6 +323,7 @@ export class Room extends DurableObject<Env> {
     const m = d.match;
     switch (msg.t) {
       case 'move': {
+        if (d.pause) throw new RuleError('La partita è in pausa');
         if (d.timer?.stage === 'alert') throw new RuleError('Tempo scaduto: premi OK per continuare');
         const turn = m.hand?.turn;
         play(m, seat, msg.move);
@@ -181,20 +336,51 @@ export class Room extends DurableObject<Env> {
         d.timer = { stage: 'extra', total: EXTRA_SECS * 1000, deadline: Date.now() + EXTRA_SECS * 1000 };
         break;
       case 'next':
-        if (m.status !== 'handover') return;
-        m.ready[seat] = true;
+        if (m.status !== 'handover' || m.ready[seat]) return;
+        this.confirm(m.ready, seat);
         if (m.ready[0] && m.ready[1]) {
           deal(m, rng);
           this.startTimer(3);
-        }
+        } else this.notify(other(seat), `${m.names[seat]} ti aspetta`, 'Vuole giocare la prossima mano.');
         break;
       case 'rematch':
-        if (m.status !== 'over') return;
-        m.ready[seat] = true;
+        if (m.status !== 'over' || m.ready[seat]) return;
+        this.confirm(m.ready, seat);
         if (m.ready[0] && m.ready[1]) {
           startMatch(m, rng, m.starter);
+          d.logged = false;
+          d.pauses = [0, 0];
           this.startTimer(3);
-        }
+        } else this.notify(other(seat), `${m.names[seat]} ti aspetta`, 'Vuole la rivincita.');
+        break;
+      case 'seen': {
+        const s = this.seen(ws)!;
+        if (typeof msg.on !== 'boolean' || msg.on === !s.hidden) return;
+        ws.serializeAttachment({ seat, at: Date.now(), hidden: !msg.on } satisfies Seen);
+        if (msg.on) this.arrive(seat);
+        break;
+      }
+      case 'pause':
+        if (m.status !== 'playing' || d.pause || d.ask) return;
+        if (d.pauses?.[seat]) {
+          d.ask = { by: seat };
+          this.notify(other(seat), `${m.names[seat]} chiede una pausa`, 'Apri la partita per rispondere.');
+        } else this.startPause(seat);
+        break;
+      case 'pause-cancel':
+        if (d.ask?.by !== seat) return;
+        d.ask = null;
+        break;
+      case 'pause-answer':
+        if (d.ask?.by !== other(seat) || m.status !== 'playing') return;
+        if (msg.ok === true) this.startPause(d.ask.by);
+        else d.ask = null;
+        break;
+      case 'resume':
+        if (!d.pause || d.pause.ready[seat]) return;
+        this.confirm(d.pause.ready, seat);
+        this.tryResume();
+        if (d.pause) this.notify(other(seat), `${m.names[seat]} ti aspetta`, 'Vuole riprendere la partita in pausa.');
         break;
       case 'link': {
         const code = randomCode(4);
@@ -206,9 +392,10 @@ export class Room extends DurableObject<Env> {
       case 'resign':
         resign(m, seat);
         d.timer = null;
+        d.pause = null;
         break;
       case 'react':
-        if (!Number.isInteger(msg.i) || !REACTIONS[msg.i]) return;
+        if (d.pause || !Number.isInteger(msg.i) || !REACTIONS[msg.i]) return;
         if (!this.reactLeft(seat)) throw new RuleError(`Al massimo ${REACTIONS_PER_TURN} emoticon per turno`);
         {
           const turn = this.turnKey(), old = this.reacts()[seat];
@@ -219,6 +406,11 @@ export class Room extends DurableObject<Env> {
         return;
     }
     await this.commit();
+  }
+
+  private confirm(ready: [boolean, boolean], seat: Seat) {
+    ready[seat] = true;
+    (this.d!.since ??= [0, 0])[seat] = Date.now();
   }
 
   private reacts(): [Reacts, Reacts] {
@@ -248,6 +440,10 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(d.timer ? d.timer.deadline : d.touched + IDLE_MS);
   }
   private async commit() {
+    const d = this.d!;
+    this.record(d);
+    if (d.match.status !== 'playing') d.ask = null;
+    this.tell();
     await this.save();
     this.broadcast();
   }
@@ -263,7 +459,14 @@ export class Room extends DurableObject<Env> {
     const timer = d.timer && { stage: d.timer.stage, total: d.timer.total, left: Math.max(0, d.timer.deadline - Date.now()) };
     for (const w of socks) {
       const s = this.seatOf(w);
-      if (s !== null) this.send(w, { t: 'state', view: { ...viewFor(d.match, s), code: d.code, online, timer, react: this.reactFor(s), reactLeft: this.reactLeft(s) } });
+      if (s === null) continue;
+      const base = viewFor(d.match, s), p = d.pause;
+      this.send(w, { t: 'state', view: {
+        ...base, ...(p && { hand: null, ev: null }),
+        code: d.code, online, timer, react: this.reactFor(s), reactLeft: this.reactLeft(s),
+        paused: p ? { by: p.by, ready: p.ready, here: this.hereSince(other(s)) !== null } : null,
+        ask: d.ask ?? null, freePause: !d.pauses?.[s],
+      } });
     }
   }
 

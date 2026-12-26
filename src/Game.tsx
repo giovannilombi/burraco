@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { cardName, isWild, rank, RANKS, suit, type Card } from '../shared/cards';
 import { arrange, BONUS, discardProblem, extend, finishProblem, modeLabel, other, tablePoints, type Meld, type Move, type Seat, type SeatResult, type View } from '../shared/engine';
-import { EXTRA_SECS, type ClientMsg } from '../shared/protocol';
+import { EXTRA_SECS, REACTIONS, type ClientMsg } from '../shared/protocol';
 import { fly } from './fly';
 import { Hand } from './Hand';
 import { load, store } from './prefs';
 import { DeviceLink } from './DeviceLink';
+import { Ready } from './Pause';
 import { FLOAT_MS, FloatingReaction, ReactionPicker } from './Reactions';
 import { Rules, SettingsForm } from './Settings';
 import { byColor, byScale } from './sort';
@@ -114,7 +115,12 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
     return () => clearTimeout(t);
   }, [reaction?.n]);
   const react = (i: number) => {
-    if (send({ t: 'react', i })) return true;
+    if (send({ t: 'react', i })) {
+      // Mandata: la barra si toglie da sola.
+      setPanel((p) => (p === 'react' ? null : p));
+      say(`${REACTIONS[i]} mandata`);
+      return true;
+    }
     say('Connessione assente: sto riprovando', 'err');
     return false;
   };
@@ -215,12 +221,26 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
     if (canPlay && sel.length === 1) return void doDiscard(sel[0]);
     if (h.pile.length) setPanel('pile');
   };
-  // Il pannello delle emoticon si chiude da solo una volta finite.
+  // Richiesta di pausa: chi l'ha fatta deve sapere se è stata rifiutata.
+  const asking = view.ask?.by === you, asked = view.ask?.by === opp;
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    if (wasAsking.current && !asking && playing) say(`${rival} preferisce continuare`);
+    wasAsking.current = asking;
+  }, [asking]);
+  useEffect(() => { if (asked) { sfx('turn'); buzz([40, 60, 40]); } }, [asked]);
+  const pause = () => {
+    if (asking) wasAsking.current = false;
+    if (!send({ t: asking ? 'pause-cancel' : 'pause' })) say('Connessione assente: sto riprovando', 'err');
+    else if (!asking && !view.freePause) say(`Pausa chiesta a ${rival}`);
+    setPanel(null);
+  };
+  // Aperto quando le emoticon sono finite, il pannello si chiude da solo.
   useEffect(() => {
     if (panel !== 'react' || view.reactLeft) return;
     const t = setTimeout(() => setPanel((p) => (p === 'react' ? null : p)), 1800);
     return () => clearTimeout(t);
-  }, [view.reactLeft]);
+  }, [panel, view.reactLeft]);
   // L'altro ha premuto "Prossima mano" (o "Rivincita") e sta aspettando.
   const rivalWaits = !playing && view.ready[opp] && !view.ready[you];
   useEffect(() => {
@@ -320,6 +340,15 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
         {toast && <div key={toast.n} class={`toast ${toast.kind}`}>{toast.msg}</div>}
       </div>
 
+      {asked && playing && (
+        <div class="ask" role="alertdialog" aria-label="Richiesta di pausa">
+          <p>{rival} chiede una pausa</p>
+          <div class="row">
+            <button class="btn" onClick={() => send({ t: 'pause-answer', ok: false })}>Continua a giocare</button>
+            <button class="btn main" onClick={() => send({ t: 'pause-answer', ok: true })}>Accetta</button>
+          </div>
+        </div>
+      )}
       {panel === 'pile' && (
         <Sheet title={`Scarti: ${h.pile.length} carte`} onClose={() => setPanel(null)}>
           <div class="spread">{byColor(h.pile).map((c) => <CardFace key={c} c={c} cls="v" />)}</div>
@@ -328,6 +357,12 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
       {panel === 'menu' && (
         <Sheet title={modeLabel(view.options.mode)} onClose={() => setPanel(null)}>
           <ScoreHistory view={view} />
+          {playing && (
+            <div class="pause-row">
+              <button class="btn main" onClick={pause}>{asking ? 'Annulla la richiesta di pausa' : view.freePause ? 'Metti in pausa' : 'Chiedi una pausa'}</button>
+              <p class="dim">{asking ? `Aspetto la risposta di ${rival}. Intanto il gioco continua.` : view.freePause ? 'Carte coperte e tempo fermo per entrambi. Si riprende insieme.' : `La prima pausa è libera, dalla seconda serve l’accordo di ${rival}.`}</p>
+            </div>
+          )}
           <SettingsForm />
           <div class="row">
             <button class="btn" onClick={() => setPanel('rules')}>Regole</button>
@@ -341,7 +376,7 @@ export function Game({ view, at, epoch, lost, error, send, onExit, device, onDev
       {panel === 'rules' && <Sheet title="Regole" onClose={() => setPanel(null)}><Rules /></Sheet>}
       {panel === 'resign' && (
         <Sheet title="Abbandonare la partita?" onClose={() => setPanel(null)}>
-          <p>La vittoria andrà a {rival}. Se vuoi solo fare una pausa, torna alla home: potrai riprendere da qui.</p>
+          <p>La vittoria andrà a {rival}. Se vuoi solo fermarti un po’, usa la pausa nel menu: potrai riprendere da qui.</p>
           <div class="row">
             <button class="btn" onClick={() => setPanel(null)}>Continua a giocare</button>
             <button class="btn danger" onClick={() => send({ t: 'resign' })}>Abbandona</button>
@@ -405,16 +440,13 @@ function Result({ view, send, onReact, onPeek, onExit }: { view: View; send: Pro
         <tfoot><tr><th>Totale</th><td>{view.scores[you]}</td><td>{view.scores[opp]}</td></tr></tfoot>
       </table>
       {!over && <p class="dim">{view.options.mode.type === 'hands' ? `Mano ${view.history.length} di ${view.options.mode.count}` : view.options.mode.type === 'points' ? `Si arriva a ${view.options.mode.target}` : ''}</p>}
-      <div class={`ready ${view.ready[opp] && !view.ready[you] ? 'call' : ''}`} role="status">
-        <p>{view.ready[opp] && !view.ready[you]
+      <Ready names={['Tu', rival!]} ready={[view.ready[you], view.ready[opp]]} call={view.ready[opp] && !view.ready[you]}>
+        {view.ready[opp] && !view.ready[you]
           ? over ? `${rival} vuole la rivincita` : `${rival} ti aspetta per la prossima mano`
           : view.ready[you]
             ? view.online[opp] ? `Fatto. Ora tocca a ${rival} confermare` : `Fatto. ${rival} non è in linea: si riparte quando rientra e conferma`
-            : over ? 'La rivincita parte quando la volete entrambi' : 'Si riparte quando confermate entrambi'}</p>
-        <ul>{[you, opp].map((s) => (
-          <li key={s} class={view.ready[s] ? 'yes' : ''}><i aria-hidden="true">{view.ready[s] ? '✓' : ''}</i>{s === you ? 'Tu' : rival}<span class="sr">{view.ready[s] ? ': confermato' : ': in attesa'}</span></li>
-        ))}</ul>
-      </div>
+            : over ? 'La rivincita parte quando la volete entrambi' : 'Si riparte quando confermate entrambi'}
+      </Ready>
       <button class="btn main" disabled={view.ready[you]} onClick={() => send({ t: over ? 'rematch' : 'next' })}>
         {view.ready[you] ? `Aspetto ${rival}…` : over ? (view.ready[opp] ? 'Accetta la rivincita' : 'Rivincita') : 'Prossima mano'}
       </button>

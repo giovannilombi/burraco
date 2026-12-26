@@ -10,15 +10,17 @@ await A.goto(U); await A.getByText('Crea una partita').click(); await A.getByLab
 await B.goto(A.url()); await B.getByLabel('Il tuo nome').fill('Anna'); await B.getByText('Entra e gioca').click(); await B.waitForSelector('.hand .card'); await B.waitForTimeout(1500);
 const open = () => A.getByRole('button', { name: 'Manda una reazione' }).click();
 const seen = async (e) => { await B.waitForFunction((x) => { const n = document.querySelector('.floats'), f = n?.querySelector('span'); if (!f) return false; const r = f.getBoundingClientRect(); return f.textContent.includes(x) && getComputedStyle(f).opacity === '1' && n.matches(':popover-open') && r.top > 0 && r.bottom < innerHeight; }, e, { timeout: 6000 }); };
-await open(); await A.locator('.faces button').nth(0).click(); await seen('👏'); ok(true, `visibile (animazioni: ${mode})`);
+await open(); await A.locator('.faces button').nth(0).click(); await seen('👏');
+ok(await A.locator('.reacts').count() === 0, 'mandata: la barra si chiude da sola');
+ok(await B.evaluate(() => { const f = document.querySelectorAll('.floats span'), r = f[0].getBoundingClientRect(), z = document.querySelector('.zone.theirs').getBoundingClientRect(); return f.length === 1 && r.top >= z.top - 8 && r.bottom <= z.bottom + 8; }), 'una sola, sul tavolo di chi l’ha mandata'); ok(true, `visibile (animazioni: ${mode})`);
 if (OUT) { await A.screenshot({ path: `${OUT}/50-invio.png` }); await B.screenshot({ path: `${OUT}/51-ricevuta-${mode}.png` }); }
-await A.locator('.faces button').nth(1).click(); await seen('😂');
+await B.waitForFunction(() => !document.querySelector('.floats'), null, { timeout: 4000 }); ok(true, 'svanisce entro pochi secondi');
+await open(); await A.locator('.faces button').nth(1).click(); await seen('😂');
 const url = B.url(); await B.goto('about:blank'); await A.waitForTimeout(500);
-await A.locator('.faces button').nth(2).click(); await A.waitForTimeout(800);
+await open(); await A.locator('.faces button').nth(2).click(); await A.waitForTimeout(800);
 await B.goto(url); await seen('😱'); ok(true, 'arriva anche a chi rientra dopo');
-await A.waitForTimeout(2200); await open(); ok(await A.locator('.faces button:disabled').count() === 6, 'massimo tre per turno');
+await open(); ok(await A.locator('.faces button:disabled').count() === 6, 'massimo tre per turno'); await A.waitForFunction(() => !document.querySelector('.reacts'), null, { timeout: 4000 });
 await B.reload(); await B.waitForSelector('.hand .card'); await B.waitForTimeout(800); ok(await B.locator('.floats').count() === 0, 'non si ripete a ogni rientro');
-await open();
 const turn = (await A.getByRole('button', { name: 'Pesca', exact: true }).count()) ? A : B;
 await turn.getByRole('button', { name: 'Pesca', exact: true }).click(); await turn.waitForTimeout(600);
 await turn.locator('.hand .card:not(.wild)').first().click({ position: { x: 6, y: 14 } }); await turn.getByRole('button', { name: /^Scarta/ }).click(); await turn.waitForTimeout(800);

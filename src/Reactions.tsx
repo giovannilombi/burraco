@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { REACTIONS, REACTIONS_PER_TURN } from '../shared/protocol';
 
 export function ReactionPicker({ left, onPick }: { left: number; onPick: (i: number) => boolean }) {
@@ -11,24 +11,19 @@ export function ReactionPicker({ left, onPick }: { left: number; onPick: (i: num
   );
 }
 
-/** [posizione orizzontale %, grandezza px, ritardo s, durata s, oscillazione px] */
-const FLOATS = [
-  [50, 120, 0, 4.2, 18], [20, 60, 0.25, 3.8, -26], [80, 66, 0.45, 4, 24], [35, 46, 0.8, 3.6, 20],
-  [66, 50, 1, 3.7, -22], [10, 42, 1.25, 3.5, 18], [90, 44, 1.4, 3.5, -18],
-];
-export const FLOAT_MS = 5000;
+export const FLOAT_MS = 2600;
 
-/** Emoticon ricevuta: fluttua sopra tutto, finestre comprese. Con le animazioni ridotte resta ferma ma ben visibile. */
+/** Emoticon ricevuta: sale una volta sola sul tavolo di chi l'ha mandata, senza mai coprire le tue carte. */
 export function FloatingReaction({ i, from }: { i: number; from: string }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { ref.current?.showPopover?.(); }, []);
-  return (
-    <div class="floats" popover="manual" ref={ref} role="status" aria-label={`${from}: ${REACTIONS[i]}`}>
-      {FLOATS.map(([x, size, delay, dur, sway], k) => (
-        <span key={k} aria-hidden="true" style={{ left: `${x}%`, fontSize: size, animationDelay: `${delay}s`, animationDuration: `${dur}s`, '--sway': `${sway}px`, '--rest': `${20 + ((k * 37) % 55)}%` }}>
-          {REACTIONS[i]}{k === 0 && <b>{from}</b>}
-        </span>
-      ))}
-    </div>
-  );
+  useLayoutEffect(() => {
+    const el = ref.current!, r = document.querySelector('.zone.theirs')?.getBoundingClientRect();
+    if (r) Object.assign(el.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+    const h = r?.height ?? 200;
+    el.style.setProperty('--h', `${h}px`);
+    el.style.setProperty('--size', `${Math.round(Math.min(92, h * 0.6))}px`);
+    // Nel livello più alto si vede anche sopra il riepilogo di fine mano.
+    el.showPopover?.();
+  }, []);
+  return <div class="floats" popover="manual" ref={ref} role="status" aria-label={`${from}: ${REACTIONS[i]}`}><span aria-hidden="true">{REACTIONS[i]}</span></div>;
 }

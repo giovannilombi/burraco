@@ -1,5 +1,6 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { prefs, token } from './prefs';
+import { pushSub } from './push';
 
 export type NetStatus = 'connecting' | 'open' | 'lost' | 'closed';
 
@@ -28,7 +29,7 @@ export class Connection {
     this.watch = window.setTimeout(() => { if (ws === this.ws && !this.dead) this.reopen(); }, 6000);
     ws.onopen = () => {
       this.lastPong = Date.now();
-      ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name, link: this.link }));
+      ws.send(JSON.stringify({ t: 'hello', token, name: prefs.name, link: this.link, hidden: document.hidden, push: pushSub() }));
     };
     ws.onmessage = (e) => {
       if (ws !== this.ws) return;
@@ -64,7 +65,10 @@ export class Connection {
   }
   /** Android sospende i socket in background: al ritorno si verifica subito la connessione. */
   private wake = () => {
-    if (this.dead || document.hidden) return;
+    if (this.dead) return;
+    // Il server manda le notifiche solo a chi non ha la partita davanti.
+    this.send({ t: 'seen', on: !document.hidden });
+    if (document.hidden) return;
     if (this.ws?.readyState !== WebSocket.OPEN) return this.reopen();
     const t = Date.now();
     this.ws.send('ping');

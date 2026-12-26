@@ -6,3 +6,5 @@ dist
 .claude
 .DS_Store
 *.log
+# Ritratto: sul sito sì, nel repository pubblico no. Senza il file la home mostra una normale donna di cuori.
+src/assets/regina.webp

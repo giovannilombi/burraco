@@ -10,7 +10,9 @@ import { resetFly, snapshot } from './fly';
 import { Game } from './Game';
 import { Home, Join, Lobby, Notice } from './Home';
 import { Connection, type NetStatus } from './net';
+import { Countdown, Pause } from './Pause';
 import { applyPrefs, forgetGame, prefs, saveGame, savedGames, setPrefs } from './prefs';
+import { refreshPush } from './push';
 
 applyPrefs();
 
@@ -64,6 +66,9 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
   const [epoch, setEpoch] = useState(0);
   const [device, setDevice] = useState<{ url: string | null; linked: number }>({ url: null, linked: 0 });
   const conn = useRef<Connection | null>(null);
+  // Finita una pausa, un conto alla rovescia prima di scoprire le carte.
+  const wasPaused = useRef(false);
+  const [counting, setCounting] = useState(false);
   useEffect(() => {
     resetFly();
     const c = new Connection(code, link, (m) => {
@@ -71,9 +76,12 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
         snapshot();
         if (location.hash) history.replaceState(null, '', location.pathname);
         if (!prefs.name) setPrefs({ name: m.view.names[m.view.you]! });
+        if (m.view.paused) setCounting(false);
+        else if (wasPaused.current && m.view.status === 'playing') setCounting(true);
+        wasPaused.current = !!m.view.paused;
         setState({ view: m.view, at: performance.now() });
         setEpoch((n) => n + 1);
-        saveGame({ code, rival: m.view.names[m.view.you ? 0 : 1], mode: modeLabel(m.view.options.mode), at: Date.now() });
+        saveGame({ code, rival: m.view.names[m.view.you ? 0 : 1], mode: modeLabel(m.view.options.mode), secs: m.view.options.turnSecs, at: Date.now() });
       } else if (m.t === 'err') {
         setError((e) => ({ msg: m.msg, n: (e?.n ?? 0) + 1 }));
         setEpoch((n) => n + 1);
@@ -109,6 +117,8 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
   if (end === 'badlink') return <Notice title="Codice non valido" text={`Controlla di averlo scritto bene. Dura ${LINK_MINUTES} minuti e funziona una volta sola: se è scaduto, creane uno nuovo dal menu della partita, sull’altro dispositivo.`} onExit={home} />;
   if (end === 'gone') return <Notice title="Partita scaduta" text="Le partite restano aperte per due settimane dall’ultima mossa. Puoi crearne una nuova." onExit={home} />;
   if (!state) return <div class="loading">{net === 'lost' && <p>Connessione assente, riprovo…</p>}</div>;
+  if (state.view.paused) return <Pause view={state.view} lost={net === 'lost'} send={send} onExit={home} />;
+  if (counting) return <Countdown onEnd={() => setCounting(false)} />;
   if (state.view.status === 'waiting' || !state.view.hand) return <Lobby code={code} options={state.view.options} onExit={home} />;
   return <Game view={state.view} at={state.at} epoch={epoch} lost={net === 'lost'} error={error} send={send} onExit={home}
     device={device} onDevice={() => { setDevice((d) => ({ ...d, url: null })); send({ t: 'link' }); }} />;
@@ -116,4 +126,7 @@ function Live({ code, link, home }: { code: string; link?: string; home: () => v
 
 render(<App />, document.getElementById('app')!);
 try { sessionStorage.removeItem('burraco.boot'); } catch { /* memoria non disponibile */ }
-if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js');
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/sw.js');
+  refreshPush().catch(() => { /* si riprova al prossimo avvio */ });
+}
